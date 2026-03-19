@@ -1,10 +1,4922 @@
+/**
+ * FullScreenMario
+ *
+ * A free HTML5 remake of Nintendo's original Super Mario Bros, expanded for the
+ * modern web. It includes the original 32 levels, a random map generator, a
+ * level editor, and over a dozen custom mods.
+ *
+ * @example
+ * // Creating a 15 x 14.5 blocks sized FullScreenMario object.
+ * var FSM = new FullScreenMario({
+ *     "width": 480,
+ *     "height": 464
+ * });
+ *
+ * @example
+ * // Creating a 15 x 14.5 blocks sized FullScreenMario object and logging the
+ * // amount of time each reset function took.
+ * var FSM = new FullScreenMario({
+ *     "width": 480,
+ *     "height": 464,
+ *     "resetTimed": true
+ * });
+ * console.log(FSM.resetTimes);
+ *
+ * @example
+ * // Creating a full-screen FullScreenMario object with a few mods.
+ * var FSM = new FullScreenMario({
+ *    "width": window.innerWidth,
+ *    "height": window.innerHeight,
+ *    "mods": {
+ *         "Luigi": true,
+ *         "HorizClouds": true,
+ *         "High Speed": true,
+ *         "Super Fireballs": true
+ *     }
+ * });
+ *
+ * @example
+ * // Binding the FullScreenMario object controls to the body's mouse and key
+ * // events, and starting the game.
+ * window.FSM = new FullScreenMario({
+ *    "width": window.innerWidth,
+ *    "height": window.innerHeight
+ * });
+ *
+ * document.body.appendChild(FSM.container);
+ *
+ * FSM.proliferate(document.body, {
+ *     "onkeydown": FSM.InputWriter.makePipe("onkeydown", "keyCode", true),
+ *     "onkeyup": FSM.InputWriter.makePipe("onkeyup", "keyCode", true),
+ *     "onmousedown": FSM.InputWriter.makePipe("onmousedown", "which", true)
+ * });
+ *
+ * FSM.gameStart();
+ */
+var FullScreenMario = (function(GameStartr) {
+    "use strict";
+
+    // Use a GameStartr as the class parent, with GameStartr's constructor
+    var GameStartrProto = new GameStartr(),
+
+        // Used for combining arrays from the prototype to this
+        proliferate = GameStartrProto.proliferate,
+        proliferateHard = GameStartrProto.proliferateHard;
+
+    // Subsequent settings will be stored in FullScreenMario.prototype.settings
+    GameStartrProto.settings = {};
+
+    /**
+     * Constructor for a new FullScreenMario game object.
+     * Static game settings are stored in the appropriate settings/*.js object
+     * as members of the FullScreenMario.prototype object.
+     * Dynamic game settings may be given as members of the "customs" argument.
+     * On typical machines, game startup time is approximately 500-700ms.
+     *
+     * @constructor
+     * @param {Number} width   Width of the game viewport: at least 480.
+     * @param {Number} height   Height of the game viewport: at least 464.
+     * @param {Boolean} [resetTimes]   Whether the amount of time in of each
+     *                               reset function (in millseconds) should be
+     *                               stored as a member .resetTimes (by default,
+     *                               false).
+     * @param {Object} [style]   Additional CSS styles to be given to the
+     *                           game's container <div> element.
+     * @return {FullScreenMario}
+     */
+    function FullScreenMario(customs) {
+        // Call the parent GameStartr constructor to set the base settings and
+        // verify the prototype requirements
+        GameStartr.call(this, {
+            "customs": customs,
+            "constructor": FullScreenMario,
+            "requirements": {
+                "settings": {
+                    "audio": "settings/audio.js",
+                    "collisions": "settings/collisions.js",
+                    "editor": "settings/editor.js",
+                    "events": "settings/events.js",
+                    "generator": "settings/generator.js",
+                    "input": "settings/inpug.js",
+                    "maps": "settings/maps.js",
+                    "mods": "settings/mods.js",
+                    "numbers": "settings/number.js",
+                    "objects": "settings/objetcs.js",
+                    "quadrants": "settings/quadrants.js",
+                    "renderer": "settings/renderer.js",
+                    "runner": "settings/runner.js",
+                    "sprites": "settings/sprites.js",
+                    "statistics": "settings/statistics.js",
+                    "ui": "settings/ui.js",
+                }
+            },
+            "constants": [
+                "unitsize",
+                "scale",
+                "gravity",
+                "pointLevels",
+                "customTextMappings"
+            ]
+        });
+
+        if (customs.resetTimed) {
+            this.resetTimes = this.resetTimed(this, customs);
+        } else {
+            this.reset(this, customs);
+        }
+    }
+    FullScreenMario.prototype = GameStartrProto;
+
+    // For the sake of reset functions, store constants as members of the actual
+    // FullScreenMario Function itself - this allows prototype setters to use
+    // them regardless of whether the prototype has been instantiated yet.
+    FullScreenMario.unitsize = 4;
+    FullScreenMario.scale = FullScreenMario.unitsize / 2;
+
+    // Gravity is always a function of unitsize (and about .48)
+    FullScreenMario.gravity = Math.round(12 * FullScreenMario.unitsize) / 100;
+
+    // Levels of points to award for hopping on / shelling enemies
+    FullScreenMario.pointLevels = [
+        100, 200, 400, 500, 800, 1000, 2000, 4000, 5000, 8000
+    ];
+
+    // Useful for custom text, where "text!" cannot be a Function name
+    FullScreenMario.customTextMappings = {
+        " ": "Space",
+        ".": "Period",
+        "!": "ExclamationMark",
+        ":": "Colon",
+        "/": "Slash",
+        "©": "Copyright"
+    };
+
+
+    /* Resets
+    */
+
+    /**
+     * Sets self.AudioPlayer.
+     *
+     * @param {EightBittr} EightBitter
+     * @param {Object} [customs]
+     * @remarks Requirement(s): AudioPlayr (src/AudioPlayr/AudioPlayr.js)
+     *                          audio.js (settings/audio.js)
+     */
+    function resetAudioPlayer(EightBitter, customs) {
+        GameStartr.prototype.resetAudioPlayer(EightBitter, customs);
+
+        EightBitter.AudioPlayer.setGetVolumeLocal(
+            EightBitter.getVolumeLocal.bind(EightBitter, EightBitter)
+        );
+
+        EightBitter.AudioPlayer.setGetThemeDefault(
+            EightBitter.getAudioThemeDefault.bind(EightBitter, EightBitter)
+        );
+    }
+
+    /**
+     * Sets self.ThingHitter.
+     *
+     * @param {EightBittr} EightBitter
+     * @param {Object} [customs]
+     * @remarks Requirement(s): ThingHittr (src/ThingHittr/ThingHittr.js)
+     *                          collisions.js (settings/collisions.js)
+     */
+    function resetThingHitter(EightBitter, customs) {
+        GameStartr.prototype.resetThingHitter(EightBitter, customs);
+
+        EightBitter.ThingHitter.cacheHitCheckGroup("Solid");
+        EightBitter.ThingHitter.cacheHitCheckGroup("Character");
+    }
+
+    /**
+     * Sets self.MapsHandler.
+     *
+     * @param {EightBittr} EightBitter
+     * @param {Object} [customs]
+     * @remarks Requirement(s): MapsHandlr (src/MapsHandlr/MapsHandlr.js)
+     *                          maps.js (settings/maps.js)
+     */
+    function resetMapsHandler(EightBitter, customs) {
+        EightBitter.MapsHandler = new MapsHandlr({
+            "MapsCreator": EightBitter.MapsCreator,
+            "MapScreener": EightBitter.MapScreener,
+            "screenAttributes": EightBitter.settings.maps.screenAttributes,
+            "onSpawn": EightBitter.settings.maps.onSpawn,
+            "stretchAdd": EightBitter.mapAddStretched.bind(EightBitter),
+            "onStretch": EightBitter.mapStretchThing,
+            "afterAdd": EightBitter.mapAddAfter.bind(EightBitter)
+        });
+    }
+
+    /**
+     * Resets self.StatsHolder via the parent GameStartr resetStatsHolder.
+     *
+     * If the screen isn't wide enough to fit the 'lives' display, it's hidden.
+     *
+     * @param {EightBittr} EightBitter
+     * @param {Object} [customs]
+     */
+    function resetStatsHolder(EightBitter, customs) {
+        GameStartr.prototype.resetStatsHolder(EightBitter, customs);
+
+        if (customs.width < 560) {
+            EightBitter.StatsHolder.getContainer().children[0].cells[4].style.display = "none";
+        }
+    }
+
+    /**
+     * Sets self.container via the parent GameStartr resetContaienr.
+     *
+     * The container is given the "Press Start" font, the PixelRender is told
+     * to draw the scenery, solid, character, and text groups, and the container
+     * width is set to the custom's width.
+     *
+     * @param {EightBittr} EightBitter
+     * @param {Object} [customs]
+     */
+    function resetContainer(EightBitter, customs) {
+        GameStartr.prototype.resetContainer(EightBitter, customs);
+
+        EightBitter.container.style.fontFamily = "Press Start";
+        EightBitter.container.className += " FullScreenMario";
+
+        EightBitter.PixelDrawer.setThingArrays([
+            EightBitter.GroupHolder.getSceneryGroup(),
+            EightBitter.GroupHolder.getSolidGroup(),
+            EightBitter.GroupHolder.getCharacterGroup(),
+            EightBitter.GroupHolder.getTextGroup()
+        ]);
+
+        EightBitter.StatsHolder.getContainer().style.width = customs.width + "px";
+        EightBitter.container.appendChild(EightBitter.StatsHolder.getContainer());
+    }
+
+
+    /* Global manipulations
+    */
+
+    /**
+     * Completely restarts the game. Lives are reset to 3, the map goes back
+     * to default, and the onGameStart mod trigger is fired.
+     *
+     * @this {EightBittr}
+     */
+    function gameStart() {
+        var EightBitter = EightBittr.ensureCorrectCaller(this);
+
+        EightBitter.setMap(
+            EightBitter.settings.maps.mapDefault,
+            EightBitter.settings.maps.locationDefault
+        );
+        EightBitter.StatsHolder.set(
+            "lives", EightBitter.settings.statistics.values.lives.valueDefault
+        );
+
+        EightBitter.ModAttacher.fireEvent("onGameStart");
+    }
+
+    /**
+     * Completely ends the game. All Thing groups are clared, sounds are
+     * stopped, the screen goes to black, "GAME OVER" is displayed. After a
+     * while, the game restarts again via gameStart.
+     */
+    function gameOver() {
+        var EightBitter = EightBittr.ensureCorrectCaller(this),
+            text = EightBitter.ObjectMaker.make("CustomText", {
+                "texts": [{
+                    "text": "GAME OVER"
+                }]
+            }),
+            texts, textWidth, dx, i;
+
+        EightBitter.killNPCs();
+
+        EightBitter.AudioPlayer.clearAll();
+        EightBitter.AudioPlayer.play("Game Over");
+
+        EightBitter.GroupHolder.clearArrays();
+        EightBitter.StatsHolder.hideContainer();
+        EightBitter.TimeHandler.cancelAllEvents();
+        EightBitter.PixelDrawer.setBackground("black");
+
+        EightBitter.addThing(
+            text,
+            EightBitter.MapScreener.width / 2,
+            EightBitter.MapScreener.height / 2
+        );
+
+        texts = text.children;
+        textWidth = -(texts[texts.length - 1].right - texts[0].left) / 2;
+        for (i = 0; i < texts.length; i += 1) {
+            EightBitter.shiftHoriz(texts[i], textWidth);
+        }
+
+        EightBitter.TimeHandler.addEvent(function () {
+            EightBitter.gameStart();
+            EightBitter.StatsHolder.displayContainer();
+        }, 420);
+
+        EightBitter.ModAttacher.fireEvent("onGameOver");
+    }
+
+    /**
+     * Slight addition to the GameStartr thingProcess Function. The Thing's hit
+     * check type is cached immediately.
+     *
+     * @see GameStartr::thingProcess
+     */
+    function thingProcess(thing, type, settings, defaults) {
+        GameStartr.prototype.thingProcess(thing, type, settings, defaults);
+
+        // ThingHittr becomes very non-performant if functions aren't generated
+        // for each Thing constructor (optimization does not respect prototypal
+        // inheritance, sadly).
+        thing.EightBitter.ThingHitter.cacheHitCheckType(
+            thing.title,
+            thing.groupType
+        );
+    }
+
+    /**
+     * Adds a Thing via addPreThing based on the specifications in a PreThing.
+     * This is done relative to MapScreener.left and MapScreener.floor.
+     *
+     * @param {PreThing} prething
+     */
+    function addPreThing(prething) {
+        var thing = prething.thing,
+            position = prething.position || thing.position;
+
+        thing.EightBitter.addThing(
+            thing,
+            prething.left * thing.EightBitter.unitsize - thing.EightBitter.MapScreener.left,
+            (thing.EightBitter.MapScreener.floor - prething.top) * thing.EightBitter.unitsize
+        );
+
+        // Either the prething or thing, in that order, may request to be in the
+        // front or back of the container
+        if (position) {
+            thing.EightBitter.TimeHandler.addEvent(function () {
+                switch (position) {
+                    case "beginning":
+                        thing.EightBitter.arrayToBeginning(thing, thing.EightBitter.GroupHolder.getGroup(thing.groupType));
+                        break;
+                    case "end":
+                        thing.EightBitter.arrayToEnd(thing, thing.EightBitter.GroupHolder.getGroup(thing.groupType));
+                        break;
+                }
+            });
+        }
+
+        thing.EightBitter.ModAttacher.fireEvent("onAddPreThing", prething);
+    }
+
+    /**
+     * Adds a new Player Thing to the game and sets it as EightBitter.play. Any
+     * required additional settings (namely keys, power/size, and swimming) are
+     * applied here.
+     *
+     * @this {EightBittr}
+     * @param {Number} [left]   A left coordinate to place the Thing at (by
+     *                          default, unitsize * 16).
+     * @param {Number} [bottom]   A bottom coordinate to place the Thing upon
+     *                            (by default, unitsize * 16).
+     */
+    function addPlayer(left, bottom) {
+        var EightBitter = EightBittr.ensureCorrectCaller(this),
+            player;
+
+        player = EightBitter.player = EightBitter.ObjectMaker.make("Player", {
+            "power": EightBitter.StatsHolder.get("power")
+        });
+        player.keys = player.getKeys();
+
+        EightBitter.InputWriter.setEventInformation(player);
+
+        if (EightBitter.MapScreener.underwater) {
+            player.swimming = true;
+            EightBitter.TimeHandler.addClassCycle(player, [
+                "swim1", "swim2"
+            ], "swimming", 5);
+            EightBitter.TimeHandler.addEventInterval(
+                player.EightBitter.animatePlayerBubbling,
+                96, Infinity,
+                player
+            );
+        }
+
+        EightBitter.setPlayerSizeSmall(player);
+
+        if (player.power >= 2) {
+            EightBitter.playerGetsBig(player, true);
+            if (player.power === 3) {
+                EightBitter.playerGetsFire(player, true);
+            }
+        }
+
+        if (typeof left === "undefined") {
+            left = EightBitter.unitsize * 16;
+        }
+        if (typeof bottom === "undefined") {
+            bottom = EightBitter.unitsize * 16;
+        }
+
+        EightBitter.addThing(
+            player, left, bottom - player.height * EightBitter.unitsize
+        );
+
+        EightBitter.ModAttacher.fireEvent("onAddPlayer", player);
+
+        return player;
+    }
+
+    /**
+     * Shortcut to call scrollThing on the player.
+     *
+     * @this {EightBittr}
+     * @param {Number} dx
+     * @param {Number} dy
+     */
+    function scrollPlayer(dx, dy) {
+        var EightBitter = EightBittr.ensureCorrectCaller(this);
+
+        EightBitter.scrollThing(EightBitter.player, dx, dy);
+
+        EightBitter.ModAttacher.fireEvent("onScrollPlayer", dx, dy);
+    }
+
+    /**
+     * Triggered Function for when the game is paused. Music stops, the pause
+     * bleep is played, and the mod event is fired.
+     */
+    function onGamePause(EightBitter) {
+        EightBitter.AudioPlayer.pauseAll();
+        EightBitter.AudioPlayer.play("Pause");
+        EightBitter.ModAttacher.fireEvent("onGamePause");
+    }
+
+    /**
+     * Triggered Function for when the game is played or unpause. Music resumes
+     * and the mod event is fired.
+     */
+    function onGamePlay(EightBitter) {
+        EightBitter.AudioPlayer.resumeAll();
+        EightBitter.ModAttacher.fireEvent("onGamePlay");
+    }
+
+
+    /* Input
+    */
+
+    /**
+     * Reacts to the left key being pressed. keys.run and leftDown are marked
+     * and the mod event is fired.
+     *
+     * @param {Player} player
+     */
+    function keyDownLeft(player, event) {
+        if (player.EightBitter.GamesRunner.getPaused()) {
+            return;
+        }
+
+        player.keys.run = -1;
+        player.keys.leftDown = true; // independent of changes to keys.run
+        player.EightBitter.ModAttacher.fireEvent("onKeyDownLeft");
+    }
+
+    /**
+     * Reacts to the right key being pressed. keys.run and keys.rightDown are
+     * marked and the mod event is fired.
+     *
+     * @param {Player} player
+     */
+    function keyDownRight(player, event) {
+        if (player.EightBitter.GamesRunner.getPaused()) {
+            return;
+        }
+
+        player.keys.run = 1;
+        player.keys.rightDown = true; // independent of changes to keys.run
+        player.EightBitter.ModAttacher.fireEvent("onKeyDownRight");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to the up key being pressed. If the player can jump, it does, and
+     * underwater paddling is checked. The mod event is fired.
+     *
+     * @param {Player} player
+     */
+    function keyDownUp(player, event) {
+        if (player.EightBitter.GamesRunner.getPaused()) {
+            return;
+        }
+
+        player.keys.up = true;
+
+        if (player.canjump && (
+            player.resting || player.EightBitter.MapScreener.underwater)
+        ) {
+            player.keys.jump = 1;
+            player.canjump = player.keys.jumplev = 0;
+
+            if (player.power > 1) {
+                player.EightBitter.AudioPlayer.play("Jump Super");
+            } else {
+                player.EightBitter.AudioPlayer.play("Jump Small");
+            }
+
+            if (player.EightBitter.MapScreener.underwater) {
+                player.EightBitter.TimeHandler.addEvent(function () {
+                    player.jumping = player.keys.jump = false;
+                }, 14);
+            }
+        }
+
+        player.EightBitter.ModAttacher.fireEvent("onKeyDownUp");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to the down key being pressed. keys.crouch is marked and the mod
+     * event is fired.
+     *
+     * @param {Player} player
+     */
+    function keyDownDown(player, event) {
+        if (player.EightBitter.GamesRunner.getPaused()) {
+            return;
+        }
+
+        player.keys.crouch = true;
+        player.EightBitter.ModAttacher.fireEvent("onKeyDownDown");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to the sprint key being pressed. Firing happens if the player is
+     * able, keys.spring is marked, and the mod event is fired.
+     *
+     * @param {Player} player
+     */
+    function keyDownSprint(player, event) {
+        if (player.EightBitter.GamesRunner.getPaused()) {
+            return;
+        }
+
+        if (player.power === 3 && player.keys.sprint === 0 && !player.crouch) {
+            player.fire(player);
+        }
+        player.keys.sprint = 1;
+        player.EightBitter.ModAttacher.fireEvent("onKeyDownSprint");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to the pause key being pressed. Pausing happens almost immediately
+     * (the delay helps prevent accidental pauses) and the mod event fires.
+     *
+     * @param {Player} player
+     */
+    function keyDownPause(player, event) {
+        if (!player.EightBitter.GamesRunner.getPaused()) {
+            player.EightBitter.TimeHandler.addEvent(
+                player.EightBitter.GamesRunner.pause, 7, true
+            );
+        }
+        player.EightBitter.ModAttacher.fireEvent("onKeyDownPause");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to the mute key being lifted. Muting is toggled and the mod event
+     * is fired.
+     *
+     * @param {Player} player
+     */
+    function keyDownMute(player, event) {
+        if (player.EightBitter.GamesRunner.getPaused()) {
+            return;
+        }
+
+        player.EightBitter.AudioPlayer.toggleMuted();
+        player.EightBitter.ModAttacher.fireEvent("onKeyDownMute");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to the left key being lifted. keys.run and keys.leftDown are
+     * marked and the mod event is fired.
+     *
+     * @param {Player} player
+     */
+    function keyUpLeft(player, event) {
+        player.keys.run = player.keys.leftDown = 0;
+        player.EightBitter.ModAttacher.fireEvent("onKeyUpLeft");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to the right key being lifted. keys.run and keys.rightDown are
+     * marked and the mod event is fired.
+     *
+     * @param {Player} player
+     */
+    function keyUpRight(player, event) {
+        player.keys.run = player.keys.rightDown = 0;
+        player.EightBitter.ModAttacher.fireEvent("onKeyUpRight");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to the up key being lifted. Jumping stops and the mod event is
+     * fired.
+     *
+     * @param {Player} player
+     */
+    function keyUpUp(player, event) {
+        if (!player.EightBitter.MapScreener.underwater) {
+            player.keys.jump = player.keys.up = 0;
+        }
+        player.canjump = true;
+        player.EightBitter.ModAttacher.fireEvent("onKeyUpUp");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to the down key being lifted. keys.crouch is marked, crouch
+     * removal happens if necessary, and the mod event is fired.
+     *
+     * @param {Player} player
+     */
+    function keyUpDown(player, event) {
+        player.keys.crouch = 0;
+        if (!player.piping) {
+            player.EightBitter.animatePlayerRemoveCrouch(player);
+        }
+        player.EightBitter.ModAttacher.fireEvent("onKeyUpDown");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to the spring key being lifted. keys.sprint is marked and the mod
+     * event is fired.
+     *
+     * @param {Player} player
+     */
+    function keyUpSprint(player, event) {
+        player.keys.sprint = 0;
+        player.EightBitter.ModAttacher.fireEvent("onKeyUpSprint");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to the pause key being lifted. The game is unpaused if necessary
+     * and the mod event is fired.
+     *
+     * @param {Player} player
+     */
+    function keyUpPause(player, event) {
+        if (player.EightBitter.GamesRunner.getPaused()) {
+            player.EightBitter.GamesRunner.play();
+        }
+        player.EightBitter.ModAttacher.fireEvent("onKeyUpPause");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to a right click being pressed. Pausing is toggled and the mod
+     * event is fired.
+     *
+     * @param {Player} player
+     */
+    function mouseDownRight(player, event) {
+        player.EightBitter.GamesRunner.togglePause();
+        player.EightBitter.ModAttacher.fireEvent("onMouseDownRight");
+
+        event.preventDefault();
+    }
+
+    /**
+     * Reacts to a regularly caused device motion event. Acceleration is checked
+     * for changed tilt horizontally (to trigger left or right key statuses) or
+     * changed tilt vertically (jumping). The mod event is also fired.
+     *
+     * @param {Player} player
+     * @param {DeviceMotionEvent} event
+     */
+    var deviceMotion = (function () {
+        var motionDown = false,
+            motionLeft = false,
+            motionRight = false,
+            x, y,
+            dy;
+
+        return function deviceMotion(player, event) {
+            player.EightBitter.ModAttacher.fireEvent("onDeviceMotion", event);
+
+            var acceleration = event.accelerationIncludingGravity;
+
+            if (y !== undefined) {
+                dy = acceleration.y - y;
+                if (dy > 0.21) {
+                    player.EightBitter.keyDownUp(player);
+                } else if (dy < -0.14) {
+                    player.EightBitter.keyUpUp(player);
+                }
+            }
+
+            x = acceleration.x;
+            y = acceleration.y;
+
+            if (x > 2.1) {
+                if (!motionLeft) {
+                    player.EightBitter.keyDownLeft(player);
+                    motionLeft = true;
+                }
+            } else if (x < -2.1) {
+                if (!motionRight) {
+                    player.EightBitter.keyDownRight(player);
+                    motionRight = true;
+                }
+            } else {
+                if (motionLeft) {
+                    player.EightBitter.keyUpLeft(player);
+                    motionLeft = false;
+                }
+                if (motionRight) {
+                    player.EightBitter.keyUpRight(player);
+                    motionRight = false;
+                }
+            }
+        };
+    })();
+
+    /**
+     * Checks whether inputs can be fired, which is equivalent to the status of
+     * the MapScreener's nokeys variable (an inverse value).
+     *
+     * @param {EightBittr} EightBitter
+     */
+    function canInputsTrigger(EightBitter) {
+        return !EightBitter.MapScreener.nokeys;
+    }
+
+
+    /* Upkeep maintenence
+    */
+
+    /**
+     * Regular maintenance Function called on the Solids group every upkeep.
+     * Things are checked for being alive and to the right of QuadsKeeper.left;
+     * if they aren't, they are removed. Each Thing is also allowed a movement
+     * Function.
+     *
+     * @param {EightBittr} EightBitter
+     * @param {Solid[]} solids   EightBittr's GroupHolder's Solid group.
+     */
+    function maintainSolids(EightBitter, solids) {
+        var delx = EightBitter.QuadsKeeper.left,
+            solid, i;
+
+        EightBitter.QuadsKeeper.determineAllQuadrants("Solid", solids);
+
+        for (i = 0; i < solids.length; ++i) {
+            solid = solids[i];
+
+            if (solid.alive && solid.right > delx) {
+                if (solid.movement) {
+                    solid.movement(solid);
+                }
+            } else {
+                EightBitter.arrayDeleteThing(solid, solids, i);
+                i -= 1;
+            }
+        }
+    }
+
+    /**
+     * Regular maintenance Function called on the Characters group every upkeep.
+     * Things have gravity and y-velocities, collision detection, and resting
+     * checks applied before they're checked for being alive. If they are, they
+     * are allowed a movement Function; if not, they are removed.
+     *
+     * @param {EightBittr} EightBitter
+     * @param {Character[]} characters   EightBittr's GroupHolder's Characters
+     *                                   group.
+     */
+    function maintainCharacters(EightBitter, characters) {
+        var delx = EightBitter.QuadsKeeper.right,
+            character, i;
+
+        for (i = 0; i < characters.length; ++i) {
+            character = characters[i];
+
+            // Gravity
+            if (character.resting) {
+                character.yvel = 0;
+            } else {
+                if (!character.nofall) {
+                    character.yvel += character.gravity || EightBitter.MapScreener.gravity;
+                }
+                character.yvel = Math.min(character.yvel, EightBitter.MapScreener.maxyvel);
+            }
+
+            // Position updating and collision detection
+            character.under = character.undermid = false;
+            EightBitter.updatePosition(character);
+            EightBitter.QuadsKeeper.determineThingQuadrants(character);
+            EightBitter.ThingHitter.checkHitsOf[character.title](character);
+
+            // Overlaps
+            if (character.overlaps && character.overlaps.length) {
+                EightBitter.maintainOverlaps(character);
+            }
+
+            // Resting tests
+            if (character.resting) {
+                if (!EightBitter.isCharacterOnResting(character, character.resting)) {
+                    if (character.onRestingOff) {
+                        character.onRestingOff(character, character.resting);
+                    } else {
+                        // Necessary for moving platforms
+                        character.resting = undefined;
+                    }
+                } else {
+                    character.yvel = 0;
+                    EightBitter.setBottom(character, character.resting.top);
+                }
+            }
+
+            // Movement or deletion
+            // To do: rethink this...
+            if (character.alive) {
+                if (!character.player &&
+                    (character.numquads === 0 || character.left > delx) &&
+                    (!character.outerok || (
+                        character.right < EightBitter.MapScreener.width - delx
+                    ))) {
+                    EightBitter.arrayDeleteThing(character, characters, i);
+                } else {
+                    if (!character.nomove && character.movement) {
+                        character.movement(character);
+                    }
+                }
+            } else {
+                EightBitter.arrayDeleteThing(character, characters, i);
+                i -= 1;
+            }
+        }
+    }
+
+    /**
+     * Maintenance Function only triggered for Things that are known to have
+     * overlapping Solids stored in their overlaps attribute. This will slide
+     * the offending Thing away from the midpoint of those overlaps once a call
+     * until it's past the boundary (and check for those boundaries if not
+     * already set).
+     *
+     * @param {Thing} thing
+     */
+    function maintainOverlaps(thing) {
+        // If checkOverlaps is still true, this is the first maintain call
+        if (thing.checkOverlaps) {
+            if (!thing.EightBitter.setOverlapBoundaries(thing)) {
+                return;
+            }
+        }
+
+        thing.EightBitter.slideToX(
+            thing,
+            thing.overlapGoal,
+            thing.EightBitter.unitsize
+        );
+
+        // Goal to the right: has the thing gone far enough to the right?
+        if (thing.overlapGoRight) {
+            if (thing.left >= thing.overlapCheck) {
+                thing.EightBitter.setLeft(thing, thing.overlapCheck);
+            } else {
+                return;
+            }
+        }
+        // Goal to the left: has the thing gone far enough to the left?
+        else {
+            if (thing.right <= thing.overlapCheck) {
+                thing.EightBitter.setRight(thing, thing.overlapCheck);
+            } else {
+                return;
+            }
+        }
+
+        // A check above didn't fail into a return, so overlapping is solved
+        thing.overlaps.length = 0;
+        thing.checkOverlaps = true;
+    }
+
+    /**
+     * Sets the overlapping properties of a Thing when it is first detected as
+     * overlapping in maintainOverlaps. All solids in its overlaps Array are
+     * checked to find the leftmost and rightmost extremes and midpoint.
+     * Then, the Thing is checked for being to the left or right of the
+     * midpoint, and the goal set to move it away from the midpoint.
+     *
+     * @param {Thing} thing
+     * @return {Boolean}   Whether the Thing's overlaps were successfully
+     *                     recorded (if there was only one, not so).
+     */
+    function setOverlapBoundaries(thing) {
+        // Only having one overlap means nothing should be done
+        if (thing.overlaps.length === 1) {
+            thing.overlaps.length = 0;
+            return false;
+        }
+
+        var rightX = -Infinity,
+            leftX = Infinity,
+            overlaps = thing.overlaps,
+            other, leftThing, rightThing,
+            midpoint, i;
+
+        for (i = 0; i < overlaps.length; i += 1) {
+            other = overlaps[i];
+
+            if (other.right > rightX) {
+                rightThing = other;
+            }
+            if (other.left < leftX) {
+                leftThing = other;
+            }
+        }
+
+        midpoint = (leftX + rightX) / 2;
+
+        if (thing.EightBitter.getMidX(thing) >= midpoint) {
+            thing.overlapGoal = Infinity;
+            thing.overlapGoRight = true;
+            thing.overlapCheck = rightThing.right;
+        } else {
+            thing.overlapGoal = -Infinity;
+            thing.overlapGoRight = false;
+            thing.overlapCheck = leftThing.left;
+        }
+
+        thing.checkOverlaps = false;
+
+        return true;
+    }
+
+    /**
+     * Regular maintenance Function called on the player every upkeep. A barrage
+     * of tests are applied, namely falling/jumping, dying, x- and y-velocities,
+     * running, and scrolling. This is separate from the movePlayer movement
+     * Function that will be called in maintainCharacters.
+     *
+     * @param {EightBittr} EightBitter
+     */
+    function maintainPlayer(EightBitter) {
+        var player = EightBitter.player;
+        if (!EightBitter.isThingAlive(player)) {
+            return;
+        }
+
+        // Player is falling
+        if (player.yvel > 0) {
+            if (!EightBitter.MapScreener.underwater) {
+                player.keys.jump = 0;
+            }
+            // Jumping?
+            if (!player.jumping && !player.crouching) {
+                // Paddling? (from falling off a solid)
+                if (EightBitter.MapScreener.underwater) {
+                    if (!player.paddling) {
+                        EightBitter.switchClass(player, "paddling", "paddling");
+                        player.paddling = true;
+                    }
+                } else {
+                    EightBitter.addClass(player, "jumping");
+                    player.jumping = true;
+                }
+            }
+            // Player has fallen too far
+            if (!player.dying && player.top > EightBitter.MapScreener.bottom) {
+                // If the map has an exit (e.g. cloud world), transport there
+                if (EightBitter.MapsHandler.getArea().exit) {
+                    EightBitter.setLocation(EightBitter.MapsHandler.getArea().exit);
+                }
+                // Otherwise, since Player is below the screen, kill him dead
+                else {
+                    EightBitter.killPlayer(player, 2);
+                }
+
+                return;
+            }
+        }
+
+        // Player is moving to the right
+        if (player.xvel > 0) {
+            if (player.right > EightBitter.MapScreener.middleX) {
+                // If Player is to the right of the screen's middle, move the screen
+                if (player.right > EightBitter.MapScreener.right - EightBitter.MapScreener.left) {
+                    player.xvel = Math.min(0, player.xvel);
+                }
+            }
+        }
+        // Player is moving to the left
+        else if (player.left < 0) {
+            // Stop Player from going to the left.
+            player.xvel = Math.max(0, player.xvel);
+        }
+
+        // Player is hitting something (stop jumping)
+        if (player.under) {
+            player.jumpcount = 0;
+        }
+
+        // Scrolloffset is how far over the middle player's right is
+        if (EightBitter.MapScreener.canscroll) {
+            var scrolloffset = player.right - EightBitter.MapScreener.middleX;
+            if (scrolloffset > 0) {
+                EightBitter.scrollWindow(
+                    Math.round(Math.min(player.scrollspeed, scrolloffset))
+                );
+            }
+        }
+    }
+
+
+    /* Collision detectors
+    */
+
+    /**
+     * Function generator for the generic canThingCollide checker. This is used
+     * repeatedly by ThingHittr to generate separately optimized Functions for
+     * different Thing types.
+     *
+     * @return {Function}
+     */
+    function generateCanThingCollide() {
+        /**
+         * Generic checker for canCollide, used for both Solids and Characters.
+         * This just returns if the Thing is alive and doesn't have the
+         * nocollide flag.
+         *
+         * @param {Thing} thing
+         * @return {Boolean}
+         */
+        return function canThingCollide(thing) {
+            return thing.alive && !thing.nocollide;
+        };
+    }
+
+    /**
+     * @param {Thing} thing
+     * @return {Boolean} Whether the Thing is alive, meaning it has a true alive
+     *                   flag and a false dead flag.
+     */
+    function isThingAlive(thing) {
+        return thing && thing.alive && !thing.dead;
+    }
+
+    /**
+     * Generic base function to check if one Thing is touching another. This
+     * will be called by the more specific Thing touching functions.
+     *
+     * @param {Thing} thing
+     * @param {Thing} other
+     * @return {Boolean}
+     * @remarks Only the horizontal checks use unitsize
+     */
+    function isThingTouchingThing(thing, other) {
+        return (
+            !thing.nocollide && !other.nocollide
+            && thing.right - thing.EightBitter.unitsize > other.left
+            && thing.left + thing.EightBitter.unitsize < other.right
+            && thing.bottom >= other.top
+            && thing.top <= other.bottom
+        );
+    }
+
+    /**
+     * General top collision detection Function for two Things to determine if
+     * one Thing is on top of another. This takes into consideration factors
+     * such as which are solid or an enemy, and y-velocity.
+     *
+     * @param {Thing} thing
+     * @param {Thing} other
+     * @return {Boolean}
+     * @remarks This is a more specific form of isThingTouchingThing
+     */
+    function isThingOnThing(thing, other) {
+        // If thing is a solid and other is falling, thing can't be above other
+        if (thing.groupType === "Solid" && other.yvel > 0) {
+            return false;
+        }
+
+        // If other is falling faster than thing, and isn't a solid,
+        // thing can't be on top (if anything, the opposite is true)
+        if (thing.yvel < other.yvel && other.groupType !== "Solid") {
+            return false;
+        }
+
+        // If thing is the player, and it's on top of an enemy, that's true
+        if (
+            thing.player && thing.bottom < other.bottom
+            && other.type === "enemy"
+        ) {
+            return true;
+        }
+
+        // If thing is too far to the right, it can't be touching other
+        if (thing.left + thing.EightBitter.unitsize >= other.right) {
+            return false;
+        }
+
+        // If thing is too far to the left, it can't be touching other
+        if (thing.right - thing.EightBitter.unitsize <= other.left) {
+            return false;
+        }
+
+        // If thing's bottom is below other's top, factoring tolerance and
+        // other's vertical velocity, they're touching
+        if (thing.bottom <= other.top + other.toly + other.yvel) {
+            return true;
+        }
+
+        // Same as before, but with velocity as the absolute difference between
+        // their two velocities
+        if (
+            thing.bottom <= other.top + other.toly
+            + Math.abs(thing.yvel - other.yvel)
+        ) {
+            return true;
+        }
+
+        // None of the above checks passed for true, so this is false (thing's
+        // bottom is above other's top
+        return false;
+    }
+
+    /**
+     * Top collision Function to determine if one Thing is on top of a solid.
+     *
+     * @param {Thing} thing
+     * @param {Solid} other
+     * @remarks Similar to isThingOnThing, but more specifically used for
+     *          isCharacterOnSolid and isCharacterOnResting
+     */
+    function isThingOnSolid(thing, other) {
+        // If thing is too far to the right, they're not touching
+        if (thing.left + thing.EightBitter.unitsize >= other.right) {
+            return false;
+        }
+
+        // If thing is too far to the left, they're not touching
+        if (thing.right - thing.EightBitter.unitsize <= other.left) {
+            return false;
+        }
+
+        // If thing's bottom is below other's top, factoring thing's velocity
+        // and other's tolerance, they're touching
+        if (thing.bottom - thing.yvel <= other.top + other.toly + thing.yvel) {
+            return true;
+        }
+
+        // Same as before, but with velocity as the absolute difference between
+        // their two velocities
+        if (thing.bottom <= other.top + other.toly
+                + Math.abs(thing.yvel - other.yvel)) {
+            return true;
+        }
+
+        // None of the above checks passed for true, so this is false (thing's
+        // bottom is above other's top
+        return false;
+    }
+
+    /**
+     * Top collision Function to determine if a character is on top of a solid.
+     * This is always true for resting (since resting checks happen before when
+     * this should be called).
+     *
+     * @param {Character} thing
+     * @param {Solid} other
+     * @return {Boolean}
+     */
+    function isCharacterOnSolid(thing, other) {
+        // If character is resting on solid, this is automatically true
+        if (thing.resting === other) {
+            return true;
+        }
+
+        // If the character is jumping upwards, it's not on a solid
+        // (removing this check would cause Mario to have "sticky" behavior when
+        // jumping at the corners of solids)
+        if (thing.yvel < 0) {
+            return false;
+        }
+
+        // The character and solid must be touching appropriately
+        if (!thing.EightBitter.isThingOnSolid(thing, other)) {
+            return false;
+        }
+
+        // Corner case: when character is exactly falling off the right (false)
+        if (thing.left + thing.xvel + thing.EightBitter.unitsize === other.right) {
+            return false;
+        }
+
+        // Corner case: when character is exactly falling off the left (false)
+        if (thing.right - thing.xvel - thing.EightBitter.unitsize === other.left) {
+            return false;
+        }
+
+        // None of the above checks caught a falsity, so this must be true
+        return true;
+    }
+
+    /**
+     * Top collision Function to determine if a character should be considered
+     * resting on a solid. This mostly uses isThingOnSolid, but also checks for
+     * the corner cases of the character being exactly at the edge of the solid
+     * (such as when jumping while next to it).
+     *
+     * @param {Character} thing
+     * @param {Solid} other
+     * @return {Boolean}
+     */
+    function isCharacterOnResting(thing, other) {
+        if (!thing.EightBitter.isThingOnSolid(thing, other)) {
+            return false;
+        }
+
+        // Corner case: when character is exactly falling off the right (false)
+        if (
+            thing.left + thing.xvel + thing.EightBitter.unitsize === other.right
+        ) {
+            return false;
+        }
+
+        // Corner case: when character is exactly falling off the left (false)
+        if (
+            thing.right - thing.xvel - thing.EightBitter.unitsize === other.left
+        ) {
+            return false;
+        }
+
+        // None of the above checks caught a falsity, so this must be true
+        return true;
+    }
+
+    /**
+     * Function generator for the generic isCharacterTouchingCharacter checker.
+     * This is used repeatedly by ThingHittr to generate separately optimized
+     * Functions for different Thing types.
+     *
+     * @return {Function}
+     */
+    function generateIsCharacterTouchingCharacter() {
+        /**
+         * Generic checker for whether two characters are touching each other.
+         * This mostly checks to see if either has the nocollidechar flag, and
+         * if the other is a player. isThingTouchingThing is used after.
+         *
+         * @param {Character} thing
+         * @param {Character} other
+         * @return {Boolean}
+         */
+        return function isCharacterTouchingCharacter(thing, other) {
+            if (
+                thing.nocollidechar
+                && (!other.player || thing.nocollideplayer)
+            ) {
+                return false;
+            }
+
+            if (
+                other.nocollidechar
+                && (!thing.player || other.nocollideplayer)
+            ) {
+                return false;
+            }
+
+            return thing.EightBitter.isThingTouchingThing(thing, other);
+        };
+    }
+
+    /**
+     * Function generator for the generic isCharacterTouchingSolid checker. This
+     * is used repeatedly by ThingHittr to generate separately optimized
+     * Functions for different Thing types.
+     *
+     * @return {Function}
+     */
+    function generateIsCharacterTouchingSolid() {
+        /**
+         * Generic checker for whether a character is touching a solid. The
+         * hidden, collideHidden, and nocollidesolid flags are most relevant.
+         *
+         * @param {Character} thing
+         * @param {Solid} other
+         */
+        return function isCharacterTouchingSolid(thing, other) {
+            // Hidden solids can only be touched by the player bottom-bumping
+            // them, or by specifying collideHidden
+            if (other.hidden && !other.collideHidden) {
+                if (
+                    !thing.player
+                    || !thing.EightBitter.isSolidOnCharacter(other, thing)
+                ) {
+                    return false;
+                }
+            }
+
+            if (thing.nocollidesolid && !(thing.allowUpSolids && other.up)) {
+                return false;
+            }
+
+            return thing.EightBitter.isThingTouchingThing(thing, other);
+        };
+    }
+
+    /**
+     * @param {Character} thing
+     * @param {Enemy} other
+     * @return {Boolean} Whether the Thing's bottom is above the other's top,
+     *                   allowing for the other's toly.
+     */
+    function isCharacterAboveEnemy(thing, other) {
+        return thing.bottom < other.top + other.toly;
+    }
+
+    /**
+     * @param {Character} thing
+     * @param {Solid} other
+     * @return {Boolean} Whether the Thing's top is above the other's bottom,
+     *                   allowing for the Thing's toly and yvel.
+     */
+    function isCharacterBumpingSolid(thing, other) {
+        return thing.top + thing.toly + Math.abs(thing.yvel) > other.bottom;
+    }
+
+    /**
+     * @param {Character} thing
+     * @param {Solid} other
+     * @return {Boolean} Whether the Thing is "overlapping" the solid, which
+     *                      should move the Thing until it isn't.
+     */
+    function isCharacterOverlappingSolid(thing, other) {
+        return thing.top <= other.top && thing.bottom > other.bottom;
+    }
+
+    /**
+     * @param {Solid} thing
+     * @param {Character} other
+     * @return {Boolean} Whether the Thing, typically a solid, is on top of the
+     *                   other .
+     * @remarks Similar to isThingOnThing, but more specifically used for
+     *          characterTouchedSolid
+     */
+    function isSolidOnCharacter(thing, other) {
+        // This can never be true if other is falling
+        if (other.yvel >= 0) {
+            return false;
+        }
+
+        // Horizontally, all that's required is for the other's midpoint to
+        // be within the thing's left and right
+        var midx = thing.EightBitter.getMidX(other);
+        if (midx <= thing.left || midx >= thing.right) {
+            return false;
+        }
+
+        // If the thing's bottom is below the other's top, factoring
+        // tolerance and velocity, that's false (this function assumes they're
+        // already touching)
+        if (thing.bottom - thing.yvel > other.top + other.toly - other.yvel) {
+            return false;
+        }
+
+        // The above checks never caught falsities, so this must be true
+        return true;
+    }
+
+
+    /* Collision reactions
+    */
+
+    /**
+     * Externally facing Function to gain some number of lives. StatsHolder
+     * increases the "score" statistic, an audio is played, and the mod event is
+     * fired.
+     *
+     * @this {EightBittr}
+     * @param {Number} [amount]   How many lives to gain (by default, 1).
+     * @param {Boolean} [nosound]   Whether the sound should be skipped (by
+     *                              default, false).
+     */
+    function gainLife(amount, nosound) {
+        var EightBitter = EightBittr.ensureCorrectCaller(this);
+
+        amount = Number(amount) || 1;
+
+        EightBitter.StatsHolder.increase("lives", amount);
+
+        if (!nosound) {
+            this.AudioPlayer.play("Gain Life");
+        }
+
+        EightBitter.ModAttacher.fireEvent("onGainLife", amount);
+    }
+
+    /**
+     * Basic Function for an item to jump slightly into the air, such as from
+     * the player hitting a solid below it.
+     *
+     * @param {Item} thing
+     * @remarks This simply moves the thing up slightly and decreases its
+     *          y-velocity, without considering x-direction.
+     */
+    function itemJump(thing) {
+        thing.yvel -= FullScreenMario.unitsize * 1.4;
+        this.shiftVert(thing, -FullScreenMario.unitsize);
+    }
+
+    /**
+     * Generic Function for when the player jumps on top of an enemy. The enemy
+     * is killed, the player's velocity points upward, and score is gained.
+     *
+     * @param {Player} thing
+     * @param {Enemy} other
+     */
+    function jumpEnemy(thing, other) {
+        if (thing.keys.up) {
+            thing.yvel = thing.EightBitter.unitsize * -1.4;
+        } else {
+            thing.yvel = thing.EightBitter.unitsize * -0.7;
+        }
+
+        thing.xvel *= 0.91;
+        thing.EightBitter.AudioPlayer.play("Kick");
+
+        if (other.group !== "item" || other.shell) {
+            thing.jumpcount += 1;
+            thing.EightBitter.scoreOn(
+                thing.EightBitter.findScore(thing.jumpcount + thing.jumpers),
+                other
+            );
+        }
+
+        thing.jumpers += 1;
+        thing.EightBitter.TimeHandler.addEvent(function (thing) {
+            thing.jumpers -= 1;
+        }, 1, thing);
+    }
+
+    /**
+     * Callback for the player hitting a Mushroom or FireFlower. The player's
+     * power and the StatsHolder's "power" statistic both go up, and the
+     * corresponding animations and mod event are triggered.
+     *
+     * @param {Player} thing
+     * @param {Item} [other]
+     */
+    function playerShroom(thing, other) {
+        if (thing.shrooming || !thing.player) {
+            return;
+        }
+
+        thing.EightBitter.AudioPlayer.play("Powerup");
+        thing.EightBitter.scoreOn(1000, thing.EightBitter.player);
+
+        if (thing.power < 3) {
+            thing.EightBitter.StatsHolder.increase("power");
+
+            if (thing.power < 3) {
+                thing.shrooming = true;
+                thing.power += 1;
+
+                if (thing.power === 3) {
+                    thing.EightBitter.playerGetsFire(thing.EightBitter.player);
+                } else {
+                    thing.EightBitter.playerGetsBig(thing.EightBitter.player);
+                }
+            }
+        }
+
+        thing.EightBitter.ModAttacher.fireEvent("onPlayerShroom", thing, other);
+    }
+
+    /**
+     * Callback for the player hitting a Mushroom1Up. The game simply calls
+     * gainLife and triggers the mod event.
+     *
+     * @param {Player} thing
+     * @param {Item} [other]
+     */
+    function playerShroom1Up(thing, other) {
+        if (!thing.player) {
+            return;
+        }
+
+        thing.EightBitter.gainLife(1);
+        thing.EightBitter.ModAttacher.fireEvent(
+            "onPlayerShroom1Up", thing, other
+        );
+    }
+
+    /**
+     * Callback for the player hitting a Star. A set of animation loops and
+     * sounds play, and the mod event is triggered. After some long period time,
+     * playerStarDown is called to start the process of removing star power.
+     *
+     * @param {Player} thing
+     * @param {Number} [timeout]   How long to wait before calling
+     *                             playerStarDown (by default, 560).
+     */
+    function playerStarUp(thing, timeout) {
+        thing.star += 1;
+
+        thing.EightBitter.switchClass(thing, "normal fiery", "star");
+
+        thing.EightBitter.AudioPlayer.play("Powerup");
+        thing.EightBitter.AudioPlayer.addEventListener(
+            "Powerup",
+            "ended",
+            thing.EightBitter.AudioPlayer.playTheme.bind(
+                undefined, "Star", true
+            )
+        );
+
+        thing.EightBitter.TimeHandler.addClassCycle(thing, [
+            "star1", "star2", "star3", "star4"
+        ], "star", 2);
+
+        thing.EightBitter.TimeHandler.addEvent(
+            thing.EightBitter.playerStarDown,
+            timeout || 560,
+            thing
+        );
+
+        thing.EightBitter.ModAttacher.fireEvent("onPlayerStarUp", thing);
+    }
+
+    /**
+     * Trigger to commence reducing the player's star power. This slows the
+     * class cycle, times a playerStarOffCycle trigger, and fires the mod event.
+     *
+     * @param {Player} thing
+     */
+    function playerStarDown(thing) {
+        if (!thing.player) {
+            return;
+        }
+
+        thing.EightBitter.TimeHandler.cancelClassCycle(thing, "star");
+        thing.EightBitter.TimeHandler.addClassCycle(thing, [
+            "star1", "star2", "star3", "star4"
+        ], "star", 5);
+
+        thing.EightBitter.TimeHandler.addEvent(
+            thing.EightBitter.playerStarOffCycle,
+            140,
+            thing
+        );
+
+        thing.EightBitter.AudioPlayer.removeEventListeners("Powerup", "ended");
+
+        thing.EightBitter.ModAttacher.fireEvent("onPlayerStarDown", thing);
+    }
+
+    /**
+     * Trigger to continue reducing the player's star power. This resumes
+     * playing the regular theme, times a playerStarOffFinal trigger, and fires
+     * the mod event.
+     *
+     * @param {Player} thing
+     */
+    function playerStarOffCycle(thing) {
+        if (!thing.player) {
+            return;
+        }
+
+        if (thing.star > 1) {
+            thing.star -= 1;
+            return;
+        }
+
+        if (!thing.EightBitter.AudioPlayer.getTheme().paused) {
+            thing.EightBitter.AudioPlayer.playTheme();
+        }
+
+        thing.EightBitter.TimeHandler.addEvent(
+            thing.EightBitter.playerStarOffFinal,
+            70,
+            thing
+        );
+
+        thing.EightBitter.ModAttacher.fireEvent("onPlayerStarOffCycle", thing);
+    }
+
+    /**
+     * Trigger to finish reducing the player's star power. This actually reduces
+     * the player's star attribute, cancels the sprite cycle, adds the previous
+     * classes back, and fires the mod event.
+     *
+     * @param {Player} thing
+     */
+    function playerStarOffFinal(thing) {
+        if (!thing.player) {
+            return;
+        }
+
+        thing.star -= 1;
+        thing.EightBitter.TimeHandler.cancelClassCycle(thing, "star");
+        thing.EightBitter.removeClasses(thing, "star star1 star2 star3 star4");
+        thing.EightBitter.addClass(thing, "normal");
+
+        if (thing.power === 3) {
+            thing.EightBitter.addClass(thing, "fiery");
+        }
+
+        thing.EightBitter.ModAttacher.fireEvent("onPlayerStarOffFinal", thing);
+    }
+
+    /**
+     * Sizing modifier for the player, typically called when entering a location
+     * or colliding with a Mushroom. This sets the player's size to the large
+     * mode and optionally plays the animation. The mod event is then fired.
+     *
+     * @param {Player} thing
+     * @param {Boolean} [noAnimation]   Whether to skip the animation (by
+     *                                  default, false).
+     */
+    function playerGetsBig(thing, noAnimation) {
+        thing.keys.down = 0;
+        thing.EightBitter.setPlayerSizeLarge(thing);
+        thing.EightBitter.removeClasses(thing, "crouching small");
+        thing.EightBitter.updateBottom(thing, 0);
+        thing.EightBitter.updateSize(thing);
+
+        if (noAnimation) {
+            thing.EightBitter.addClass(thing, "large");
+        } else {
+            thing.EightBitter.playerGetsBigAnimation(thing);
+        }
+
+        thing.EightBitter.ModAttacher.fireEvent("onPlayerGetsBig", thing);
+    }
+
+    /**
+     * Animation scheduler for the player getting big. The shrooming classes are
+     * cycled through rapidly while the player's velocity is paused.
+     *
+     * @param {Player} thing
+     */
+    function playerGetsBigAnimation(thing) {
+        var stages = [
+                'shrooming1', 'shrooming2', 'shrooming1', 'shrooming2',
+                'shrooming3', 'shrooming2', 'shrooming3'
+            ],
+            i;
+
+        thing.EightBitter.addClass(thing, "shrooming");
+        thing.EightBitter.thingPauseVelocity(thing);
+
+        // The last stage in the events clears it, resets movement, and stops
+        stages.push(function (thing, stages) {
+            thing.shrooming = stages.length = 0;
+
+            thing.EightBitter.addClass(thing, "large");
+            thing.EightBitter.removeClasses(thing, "shrooming shrooming3");
+            thing.EightBitter.thingResumeVelocity(thing);
+
+            return true;
+        });
+
+        thing.EightBitter.TimeHandler.addClassCycle(thing, stages, "shrooming", 6);
+    }
+
+    /**
+     * Sizing modifier for the player, typically called when going down to
+     * normal size after being large. This containst eha nimation scheduling
+     * to cycle through paddling classes, then flickers the player. The mod
+     * event is fired.
+     *
+     * @param {Player} thing
+     */
+    function playerGetsSmall(thing) {
+        var bottom = thing.bottom;
+
+        thing.keys.down = 0;
+        thing.EightBitter.thingPauseVelocity(thing);
+
+        // Step one
+        thing.nocollidechar = true;
+        thing.EightBitter.animateFlicker(thing);
+        thing.EightBitter.removeClasses(
+            thing, "running skidding jumping fiery"
+        );
+        thing.EightBitter.addClasses(thing, "paddling small");
+
+        // Step two (t+21)
+        thing.EightBitter.TimeHandler.addEvent(function (thing) {
+            thing.EightBitter.removeClass(thing, "large");
+            thing.EightBitter.setPlayerSizeSmall(thing);
+            thing.EightBitter.setBottom(
+                thing, bottom - FullScreenMario.unitsize
+            );
+        }, 21, thing);
+
+        // Step three (t+42)
+        thing.EightBitter.TimeHandler.addEvent(function (thing) {
+            thing.EightBitter.thingResumeVelocity(thing, false);
+            thing.EightBitter.removeClass(thing, "paddling");
+            if (thing.running || thing.xvel) {
+                thing.EightBitter.addClass(thing, "running");
+            }
+            thing.EightBitter.PixelDrawer.setThingSprite(thing);
+        }, 42, thing);
+
+        // Step four (t+70)
+        thing.EightBitter.TimeHandler.addEvent(function (thing) {
+            thing.nocollidechar = false;
+        }, 70, thing);
+
+        thing.EightBitter.ModAttacher.fireEvent("onPlayerGetsSmall");
+    }
+
+    /**
+     * Visual changer for when the player collides with a FireFlower. The
+     * "fiery" class is added, and the mod event is fired.
+     *
+     * @param {Player} thing
+     */
+    function playerGetsFire(thing) {
+        thing.shrooming = false;
+
+        if (!thing.star) {
+            thing.EightBitter.addClass(thing, "fiery");
+        }
+
+        thing.EightBitter.ModAttacher.fireEvent("onPlayerGetsFire");
+    }
+
+    /**
+     * Actually sets the size for a player to small (8x8) via setSize and
+     * updateSize.
+     *
+     * @param {Player} thing
+     */
+    function setPlayerSizeSmall(thing) {
+        thing.EightBitter.setSize(thing, 8, 8, true);
+        thing.EightBitter.updateSize(thing);
+    }
+
+    /**
+     * Actually sets the size for a player to large (8x16) via setSize and
+     * updateSize.
+     *
+     * @param {Player} thing
+     */
+    function setPlayerSizeLarge(thing) {
+        thing.EightBitter.setSize(thing, 8, 16, true);
+        thing.EightBitter.updateSize(thing);
+    }
+
+    /**
+     * Removes the crouching flag from the player and re-adds the running cycle.
+     * If the player is large (has power > 1), size and classes must be set.
+     *
+     * @param {Player} thing
+     */
+    function animatePlayerRemoveCrouch(thing) {
+        thing.crouching = false;
+        thing.toly = thing.tolyOld || 0;
+
+        if (thing.power !== 1) {
+            thing.EightBitter.setHeight(thing, 16, true, true);
+            thing.EightBitter.removeClasses(thing, "crouching");
+            thing.EightBitter.updateBottom(thing, 0);
+            thing.EightBitter.updateSize(thing);
+        }
+
+        thing.EightBitter.animatePlayerRunningCycle(thing);
+    }
+
+    /**
+     * Officially unattaches a character from a solid. The thing's physics flags
+     * are reset to normal, the two have their attachment flags set, and the
+     * thing is set to be jumping off.
+     *
+     * @param {Player} thing   A character attached to other.
+     * @param {Solid} other   A solid the thing is attached to.
+     */
+    function unattachPlayer(thing, other) {
+        thing.nofall = false;
+        thing.nocollide = false;
+        thing.checkOverlaps = true;
+        thing.attachedSolid = undefined;
+        thing.xvel = thing.keys ? thing.keys.run : 0;
+        thing.movement = thing.EightBitter.movePlayer;
+
+        thing.EightBitter.addClass(thing, "jumping");
+        thing.EightBitter.removeClasses(thing, "climbing", "animated");
+
+        other.attachedCharacter = undefined;
+    }
+
+    /**
+     * Adds an invisible RestingStone underneath the player. It is hidden and
+     * unable to collide until the player falls to its level, at which point the
+     * stone is set underneath the player to be rested upon.
+     *
+     * @param {Player} thing
+     */
+    function playerAddRestingStone(thing) {
+        var stone = thing.EightBitter.addThing(
+            "RestingStone",
+            thing.left,
+            thing.top + thing.EightBitter.unitsize * 48
+        );
+
+        thing.nocollide = true;
+
+        thing.EightBitter.TimeHandler.addEventInterval(function () {
+            if (thing.bottom >= stone.top) {
+                thing.nocollide = false;
+                thing.EightBitter.setMidXObj(stone, thing);
+                thing.EightBitter.setBottom(thing, stone.top);
+                return true;
+            }
+        }, 1, Infinity);
+    }
+
+    /**
+     * Marks a new overlapping Thing in the first Thing's overlaps Array,
+     * creating the Array if needed.
+     *
+     * @param {Thing} thing   The Thing that is overlapping another Thing.
+     * @param {Thing} other   The Thing being added to the overlaps Array.
+     */
+    function markOverlap(thing, other) {
+        if (!thing.overlaps) {
+            thing.overlaps = [other];
+        } else {
+            thing.overlaps.push(other);
+        }
+    }
+
+
+    /* Spawn / activate functions
+    */
+
+    /**
+     * Spawn callback for DeadGoombas. They simply disappear after 21 steps.
+     *
+     * @param {DeadGoomba} thing
+     */
+    function spawnDeadGoomba(thing) {
+        thing.EightBitter.TimeHandler.addEvent(
+            FullScreenMario.prototype.killNormal, 21, thing
+        );
+    }
+
+    /**
+     * Spawn callback for HammerBros. Gravity is reduced, and the hammer and
+     * jump event intervals are started. The cyclical movement counter is set to
+     * 0.
+     *
+     * @param {HammerBro} thing
+     */
+    function spawnHammerBro(thing) {
+        thing.counter = 0;
+        thing.gravity = thing.EightBitter.MapScreener.gravity / 2.1;
+        thing.EightBitter.TimeHandler.addEvent(
+            animateThrowingHammer, 35, thing, 7
+        );
+        thing.EightBitter.TimeHandler.addEventInterval(
+            animateJump, 140, Infinity, thing
+        );
+    }
+
+    /**
+     * Spawn callback for Bowsers. The cyclical movement counter is set to 0 and
+     * the firing and jumping event intervals are started. If it also specifies
+     * a throwing interval, that's started too.
+     *
+     * @param {Bowser} thing
+     */
+    function spawnBowser(thing) {
+        var i;
+
+        thing.counter = 0;
+        thing.deathcount = 0;
+
+        for (i = 0; i < thing.fireTimes.length; i += 1) {
+            thing.EightBitter.TimeHandler.addEventInterval(
+                thing.EightBitter.animateBowserFire,
+                thing.fireTimes[i],
+                Infinity,
+                thing
+            );
+        }
+
+        for (i = 0; i < thing.jumpTimes.length; i += 1) {
+            thing.EightBitter.TimeHandler.addEventInterval(
+                thing.EightBitter.animateBowserJump,
+                thing.jumpTimes[i],
+                Infinity,
+                thing
+            );
+        }
+
+        if (thing.throwing) {
+            for (i = 0; i < thing.throwAmount; i += 1) {
+                thing.EightBitter.TimeHandler.addEvent(function () {
+                    thing.EightBitter.TimeHandler.addEventInterval(
+                        thing.EightBitter.animateBowserThrow,
+                        thing.throwPeriod,
+                        Infinity,
+                        thing
+                    );
+                }, thing.throwDelay + i * thing.throwBetween);
+            }
+        }
+    }
+
+    /**
+     * Spawn callback for Piranhas. The movement counter and direction are
+     * reset, and if the Piranha is on a pipe, it has a reduced height (6).
+     *
+     * @param {Piranha} thing
+     */
+    function spawnPiranha(thing) {
+        thing.counter = 0;
+        thing.direction = thing.EightBitter.unitsize / -40;
+
+        if (thing.onPipe) {
+            var bottom = thing.bottom;
+
+            thing.EightBitter.setHeight(thing, 6, true, true);
+
+            thing.EightBitter.setBottom(thing, bottom);
+        }
+    }
+
+    /**
+     * Spawn callback for Bloopers. Its squeeze and movement counters are set to
+     * 0.
+     *
+     * @param {Blooper} thing
+     */
+    function spawnBlooper(thing) {
+        thing.squeeze = 0;
+        thing.counter = 0;
+    }
+
+    /**
+     * Spawn callback for Podoboos. The jumping interval is set to the Thing's
+     * frequency.
+     *
+     * @param {Podoboo} thing
+     */
+    function spawnPodoboo(thing) {
+        thing.EightBitter.TimeHandler.addEventInterval(
+            thing.EightBitter.animatePodobooJumpUp,
+            thing.frequency,
+            Infinity,
+            thing
+        );
+    }
+
+    /**
+     * Spawn callback for Lakitus. These are only allowed to exist if there
+     * isn't already one registered in the MapScreener. If there isn't, it is
+     * registered and its throwing interval is scheduled.
+     *
+     * @param {Lakitu} thing
+     */
+    function spawnLakitu(thing) {
+        if (
+            thing.EightBitter.isThingAlive(
+                thing.EightBitter.MapScreener.lakitu
+            )
+        ) {
+            thing.EightBitter.killNormal(thing);
+            return;
+        }
+        thing.EightBitter.MapScreener.lakitu = thing;
+
+        thing.EightBitter.TimeHandler.addEventInterval(
+            thing.EightBitter.animateLakituThrowingSpiny, 140, Infinity, thing
+        );
+    }
+
+    /**
+     * Spawning callback for Cannons. Unless specified by the noBullets flag,
+     * the firing interval is set to the Thing's frequency.
+     *
+     * @param {Cannon} thing
+     */
+    function spawnCannon(thing) {
+        if (!thing.noBullets) {
+            thing.EightBitter.TimeHandler.addEventInterval(
+                thing.EightBitter.animateCannonFiring,
+                thing.frequency,
+                thing.frequency,
+                thing
+            );
+        }
+    }
+
+    /**
+     * Spawning callback for CastleBlocks. If the Thing has fireballs, an Array
+     * of them are made and animated to tick around the block like a clock, set
+     * by the thing's speed and direction.
+     *
+     * @param {CastleBlock} thing
+     */
+    function spawnCastleBlock(thing) {
+        if (!thing.fireballs) {
+            return;
+        }
+
+        var balls = [],
+            i;
+
+        for (i = 0; i < thing.fireballs; i += 1) {
+            balls.push(thing.EightBitter.addThing("CastleFireball"));
+            thing.EightBitter.setMidObj(balls[i], thing);
+        }
+
+        if (thing.speed >= 0) {
+            thing.dt = 0.07;
+            thing.angle = 0.25;
+        } else {
+            thing.dt = -0.07;
+            thing.angle = -0.25;
+        }
+
+        if (!thing.direction) {
+            thing.direction = -1;
+        }
+
+        thing.EightBitter.TimeHandler.addEventInterval(
+            thing.EightBitter.animateCastleBlock,
+            Math.round(7 / Math.abs(thing.speed)),
+            Infinity,
+            thing,
+            balls
+        );
+    }
+
+    /**
+     * Spawning callback for floating Things, such as Koopas and Platforms. The
+     * Thing's begin and end attributes are set relative to the MapScreener's
+     * floor, so its movement can handle cycling between the two.
+     *
+     * @param {Thing} thing
+     */
+    function spawnMoveFloating(thing) {
+        // Make sure thing.begin <= thing.end
+        thing.EightBitter.setMovementEndpoints(thing);
+
+        // Make thing.begin and thing.end relative to the area's floor
+        thing.begin = (
+            thing.EightBitter.MapScreener.floor
+            * thing.EightBitter.unitsize - thing.begin
+        );
+        thing.end = (
+            thing.EightBitter.MapScreener.floor
+            * thing.EightBitter.unitsize - thing.end
+        );
+    }
+
+    /**
+     * Spawning callback for sliding Things, such as Platforms. The Thing's
+     * begin and end attributes do not need to be relative to anything.
+     *
+     * @param {Thing} thing
+     */
+    function spawnMoveSliding(thing) {
+        // Make sure thing.begin <= thing.end
+        thing.EightBitter.setMovementEndpoints(thing);
+    }
+
+    /**
+     * Spawning callback for a Platform that's a part of a Scale. ???
+     *
+     * @param {Platform} thing
+     */
+    function spawnScalePlatform(thing) {
+        var collection = thing.collection,
+            ownKey = thing.collectionKey === "platformLeft" ? "Left" : "Right",
+            partnerKey = ownKey === "Left" ? "Right": "Left";
+
+        thing.partners = {
+            "ownString": collection["string" + ownKey],
+            "partnerString": collection["string" + partnerKey],
+            "partnerPlatform": collection["platform" + partnerKey]
+        };
+    }
+
+    /**
+     * Generator callback to create a random CheepCheep. The spawn is given a
+     * random x-velocity, is placed at a random point just below the screen, and
+     * is oriented towards the player.
+     *
+     * @param {EightBittr} EightBitter
+     */
+    function spawnRandomCheep(EightBitter) {
+        var spawn;
+
+        if (!EightBitter.MapScreener.spawningCheeps) {
+            return true;
+        }
+
+        spawn = EightBitter.ObjectMaker.make("CheepCheep", {
+            "flying": true,
+            "xvel": EightBitter.NumberMaker.random()
+                * EightBitter.unitsize * 1.4,
+            "yvel": EightBitter.unitsize * -1.4
+        });
+
+        EightBitter.addThing(
+            spawn,
+            EightBitter.NumberMaker.random()
+                * EightBitter.MapScreener.width,
+            EightBitter.MapScreener.height
+        );
+
+        if (spawn.left < EightBitter.MapScreener.width / 2) {
+            EightBitter.flipHoriz(spawn);
+        } else {
+            spawn.xvel *= -1;
+        }
+    }
+
+    /**
+     * Generator callback to create a BulleBill. The spawn moves horizontally
+     * at a constant rate towards the left side of the bill, and is placed at a
+     * random point to the right side of the screen.
+     *
+     * @param {EightBittr} EightBitter
+     */
+    function spawnRandomBulletBill(EightBitter) {
+        var spawn;
+
+        if (!EightBitter.MapScreener.spawningBulletBills) {
+            return true;
+        }
+
+        spawn = EightBitter.ObjectMaker.make("BulletBill");
+        spawn.direction = spawn.moveleft = true;
+        spawn.xvel *= -1;
+        EightBitter.flipHoriz(spawn);
+
+        EightBitter.addThing(
+            spawn,
+            EightBitter.MapScreener.width,
+            Math.floor(
+                EightBitter.NumberMaker.randomIntWithin(
+                    0,
+                    EightBitter.MapScreener.floor
+                ) / 8
+            ) * 8 * EightBitter.unitsize
+        );
+    }
+
+    /**
+     * Spawns a CustomText by killing it and placing the contents of its texts
+     * member variable. These are written with a determined amount of spacing
+     * between them, as if by a typewriter.
+     *
+     * @param {CustomText} thing
+     */
+    function spawnCustomText(thing) {
+        var top = thing.top,
+            texts = thing.texts,
+            attributes = thing.textAttributes,
+            spacingHorizontal = thing.spacingHorizontal * thing.EightBitter.unitsize,
+            spacingVertical = thing.spacingVertical * thing.EightBitter.unitsize,
+            spacingVerticalBlank = thing.spacingVerticalBlank * thing.EightBitter.unitsize,
+            children = thing.children = [],
+            left, text, letter, textThing, i, j;
+
+        for (i = 0; i < texts.length; i += 1) {
+            if (!texts[i]) {
+                top += spacingVerticalBlank;
+                continue;
+            }
+
+            text = texts[i].text;
+
+            if (texts[i].offset) {
+                left = (
+                    thing.left
+                    + texts[i].offset * thing.EightBitter.unitsize
+                );
+            } else {
+                left = thing.left;
+            }
+
+            for (j = 0; j < text.length; j += 1) {
+                letter = text[j];
+
+                if (
+                    thing.EightBitter.customTextMappings.hasOwnProperty(
+                        letter
+                    )
+                ) {
+                    letter = thing.EightBitter.customTextMappings[letter];
+                }
+                letter = "Text" + thing.size + letter;
+
+                textThing = thing.EightBitter.ObjectMaker.make(
+                    letter, attributes
+                );
+                textThing.EightBitter.addThing(textThing, left, top);
+                children.push(textThing);
+
+                left += textThing.width * thing.EightBitter.unitsize;
+                left += spacingHorizontal;
+            }
+            top += spacingVertical;
+        }
+
+        thing.EightBitter.killNormal(thing);
+    }
+
+    /**
+     * Spawning callback for generic detectors, activated as soon as they are
+     * placed. The Thing's activate trigger is called, then it is killed.
+     *
+     * @param {Detector} thing
+     */
+    function spawnDetector(thing) {
+        thing.activate(thing);
+        thing.EightBitter.killNormal(thing);
+    }
+
+    /**
+     * Spawning callback for ScrollBlockers. If the Thing is too the right of
+     * the visible viewframe, it should limit scrolling when triggered.
+     *
+     * @param {ScrollBlocker} thing
+     */
+    function spawnScrollBlocker(thing) {
+        if (thing.EightBitter.MapScreener.width < thing.right) {
+            thing.setEdge = true;
+        }
+    }
+
+    /**
+     * Used by Things in a collection to register themselves as a part of their
+     * container collection Object. This is called by onThingMake, so they're
+     * immediately put in the collection and have it as a member variable.
+     *
+     * @param {Object} collection   The collection Object shared by all members
+     *                              of it. It should be automatically generated.
+     * @param {Thing} thing   A member of the collection being spawned.
+     * @remarks This should be bound in prethings as ".bind(scope, collection)"
+     */
+    function spawnCollectionComponent(collection, thing) {
+        thing.collection = collection;
+        collection[thing.collectionName] = thing;
+    }
+
+    /**
+     * Used by Things in a collection to get direct references to other Things
+     * ("partners") in that collection. This is called by onThingAdd, so it's
+     * always after spawnCollectionComponent (which is by onThingMake).
+     *
+     * @param {Object} collection   The collection Object shared by all members
+     *                              of it. It should be automatically generated.
+     * @param {Thing} thing   A member of the collection being spawned.
+     * @remarks This should be bound in prethings as ".bind(scope, collection)"
+     */
+    function spawnCollectionPartner(collection, thing) {
+        var partnerNames = thing.collectionPartnerNames,
+            partners = thing.partners = {},
+            collection = thing.collection,
+            name;
+
+        for (name in partnerNames) {
+            if (partnerNames.hasOwnProperty(name)) {
+                thing.partners[name] = collection[partnerNames[name]];
+            }
+        }
+    }
+
+    /**
+     * Spawning callback for RandomSpawner Things, which generate a set of
+     * commands using the WorldSeeder to be piped into the MapsHandlr, then
+     * spawn the immediate area.
+     *
+     * @param {RandomSpawner} thing
+     */
+    function spawnRandomSpawner(thing) {
+        var EightBitter = thing.EightBitter,
+            left = (
+                (thing.left + EightBitter.MapScreener.left)
+                / EightBitter.unitsize
+            );
+
+        EightBitter.WorldSeeder.clearGeneratedCommands();
+        EightBitter.WorldSeeder.generateFull({
+            "title": thing.randomization,
+            "top": thing.randomTop,
+            "right": left + thing.randomWidth,
+            "bottom": thing.randomBottom,
+            "left": left
+        });
+        EightBitter.WorldSeeder.runGeneratedCommands();
+
+        EightBitter.MapsHandler.spawnMap(
+            "xInc",
+            EightBitter.QuadsKeeper.top / EightBitter.unitsize,
+            EightBitter.QuadsKeeper.right / EightBitter.unitsize,
+            EightBitter.QuadsKeeper.bottom / EightBitter.unitsize,
+            EightBitter.QuadsKeeper.left / EightBitter.unitsize
+        );
+    }
+
+    /**
+     * Activation callback for starting spawnRandomCheep on an interval.
+     * MapScreener is notified that spawningCheeps is true.
+     *
+     * @param {Detector} thing
+     */
+    function activateCheepsStart(thing) {
+        thing.EightBitter.MapScreener.spawningCheeps = true;
+        thing.EightBitter.TimeHandler.addEventInterval(
+            spawnRandomCheep, 21, Infinity, thing.EightBitter
+        );
+    }
+
+    /**
+     * Activation callback to stop spawning CheepCheeps. MapScreener is notified
+     * that spawningCheeps is false.
+     *
+     * @param {Detector} thing
+     */
+    function activateCheepsStop(thing) {
+        thing.EightBitter.MapScreener.spawningCheeps = false;
+    }
+
+    /**
+     * Activation callback for starting spawnRandomBulletBill on an interval.
+     * MapScreener is notified that spawningBulletBills is true.
+     *
+     * @param {Detector} thing
+     */
+    function activateBulletBillsStart(thing) {
+        thing.EightBitter.MapScreener.spawningBulletBills = true;
+        thing.EightBitter.TimeHandler.addEventInterval(
+            spawnRandomBulletBill, 210, Infinity, thing.EightBitter
+        );
+    }
+
+    /**
+     * Activation callback to stop spawning BulletBills. MapScreener is notified
+     * that spawningBulletBills is false.
+     *
+     * @param {Detector} thing
+     */
+    function activateBulletBillsStop(thing) {
+        thing.EightBitter.MapScreener.spawningBulletBills = false;
+    }
+
+    /**
+     * Activation callback to tell the area's Lakitu, if it exists, to start
+     * fleeing the scene.
+     *
+     * @param {Detector} thing
+     */
+    function activateLakituStop(thing) {
+        var lakitu = thing.EightBitter.MapScreener.lakitu;
+
+        if (!lakitu) {
+            return;
+        }
+
+        lakitu.fleeing = true;
+        lakitu.movement = thing.EightBitter.moveLakituFleeing;
+    }
+
+    /**
+     * Activation callback for a warp world area, triggered by the player
+     * touching a collider on top of it. Piranhas disappear and texts are
+     * revealed.
+     *
+     * @param {Thing} player
+     * @param {DetectCollision} other
+     */
+    function activateWarpWorld(thing, other) {
+        var collection = other.collection,
+            key = 0,
+            keyString, scenery, texts, j;
+
+        if (!thing.player) {
+            return;
+        }
+
+        texts = collection["Welcomer"].children;
+        for (j = 0; j < texts.length; j += 1) {
+            if (texts[j].title !== "TextSpace") {
+                texts[j].hidden = false;
+            }
+        }
+
+        while (true) {
+            keyString = key + "-Text";
+            if (!collection.hasOwnProperty(keyString)) {
+                break;
+            }
+
+            texts = collection[keyString].children;
+            for (j = 0; j < texts.length; j += 1) {
+                if (texts[j].title !== "TextSpace") {
+                    texts[j].hidden = false;
+                }
+            }
+
+            thing.EightBitter.killNormal(collection[key + "-Piranha"]);
+
+            key += 1;
+        }
+    }
+
+    /**
+     * Activation callback for when the player lands on a RestingStone. The
+     * stone "appears" (via opacity), the regular theme plays if it wasn't
+     * already, and the RestingStone waits to kill itself when the player isn't
+     * touching it.
+     *
+     * @param {RestingStone} thing
+     * @param {Player} other
+     */
+    function activateRestingStone(thing, other) {
+        if (thing.activated) {
+            return;
+        }
+
+        thing.activated = true;
+        thing.opacity = 1;
+        thing.EightBitter.AudioPlayer.playTheme();
+
+        thing.EightBitter.TimeHandler.addEventInterval(function () {
+            if (other.resting !== thing) {
+                thing.EightBitter.killNormal(thing);
+                return true;
+            }
+        }, 1, Infinity);
+    }
+
+    /**
+     * Generic activation callback for DetectWindow Things. This is typically
+     * set as a .movement Function, so it waits until the calling Thing is
+     * within the MapScreener's area to call the activate Function and kill
+     * itself.
+     *
+     * @param {DetectWindow} thing
+     */
+    function activateWindowDetector(thing) {
+        if (thing.EightBitter.MapScreener.right
+            - thing.EightBitter.MapScreener.left < thing.left) {
+            return;
+        }
+
+        thing.activate(thing);
+        thing.EightBitter.killNormal(thing);
+    }
+
+    /**
+     * Activation callback for ScrollBlocker Things. These are WindowDetectors
+     * that set MapScreener.canscroll to false when they're triggered. If the
+     * latest scrollWindow call pushed it too far to the left, it scrolls back
+     * the other way.
+     *
+     * @param {ScrollBlocker} thing
+     */
+    function activateScrollBlocker(thing) {
+        var dx = thing.EightBitter.MapScreener.width - thing.left;
+
+        thing.EightBitter.MapScreener.canscroll = false;
+        if (thing.setEdge && dx > 0) {
+            thing.EightBitter.scrollWindow(-dx);
+        }
+    }
+
+    /**
+     * Activation callback for ScrollBlocker Things. These are DetectCollision
+     * that set MapScreener.canscroll to true when they're triggered.
+     *
+     * @param {DetectCollision} thing
+     */
+    function activateScrollEnabler(thing) {
+        thing.EightBitter.MapScreener.canscroll = true;
+    }
+
+    /**
+     * Activates the "before" component of a stretchable section. The creation
+     * commands of the section are loaded onto the screen as is and a
+     * DetectWindow is added to their immediate right that will trigger the
+     * equivalent activateSectionStretch.
+     *
+     * @param {DetectWindow} thing
+     */
+    function activateSectionBefore(thing) {
+        var EightBitter = thing.EightBitter,
+            MapsCreator = EightBitter.MapsCreator,
+            MapScreener = EightBitter.MapScreener,
+            MapsHandler = EightBitter.MapsHandler,
+            area = MapsHandler.getArea(),
+            map = MapsHandler.getMap(),
+            prethings = MapsHandler.getPreThings(),
+            section = area.sections[thing.section || 0],
+            left = (thing.left + MapScreener.left) / EightBitter.unitsize,
+            before = section.before ? section.before.creation : undefined,
+            command, i;
+
+        // If there is a before, parse each command into the prethings array
+        if (before) {
+            for (i = 0; i < before.length; i += 1) {
+                // A copy of the command must be used to not modify the original
+                command = EightBitter.proliferate({}, before[i]);
+
+                // The command's x must be shifted by the thing's placement
+                if (!command.x) {
+                    command.x = left;
+                } else {
+                    command.x += left;
+                }
+
+                // For Platforms that slide around, start and end are dynamic
+                if (command.sliding) {
+                    command.begin += left;
+                    command.end += left;
+                }
+
+                MapsCreator.analyzePreSwitch(command, prethings, area, map);
+            }
+        }
+
+        // Add a prething at the end of all this to trigger the stretch part
+        command = {
+            "thing": "DetectWindow",
+            "x": left + (before ? section.before.width : 0), "y": 0,
+            "activate": EightBitter.activateSectionStretch,
+            "section": thing.section || 0
+        };
+
+        MapsCreator.analyzePreSwitch(command, prethings, area, map);
+
+        // Spawn new Things that should be placed for being nearby
+        MapsHandler.spawnMap(
+            "xInc",
+            MapScreener.top / EightBitter.unitsize,
+            (MapScreener.left + EightBitter.QuadsKeeper.right) / EightBitter.unitsize,
+            MapScreener.bottom / EightBitter.unitsize,
+            left
+        );
+    }
+
+    /**
+     * Activates the "stretch" component of a stretchable section. The creation
+     * commands of the section are loaded onto the screen and have their widths
+     * set to take up the entire width of the screen. A DetectWindow is added
+     * to their immediate right that will trigger the equivalent
+     * activateSectionAfter.
+     *
+     * @param {DetectWindow} thing
+     */
+    function activateSectionStretch(thing) {
+        var EightBitter = thing.EightBitter,
+            MapsCreator = EightBitter.MapsCreator,
+            MapScreener = EightBitter.MapScreener,
+            MapsHandler = EightBitter.MapsHandler,
+            area = MapsHandler.getArea(),
+            map = MapsHandler.getMap(),
+            prethings = MapsHandler.getPreThings(),
+            section = area.sections[thing.section || 0],
+            stretch = section.stretch ? section.stretch.creation : undefined,
+            left = (thing.left + MapScreener.left) / EightBitter.unitsize,
+            width = MapScreener.width / EightBitter.unitsize,
+            command, i;
+
+        // If there is a stretch, parse each command into the current prethings array
+        if (stretch) {
+            for (i = 0; i < stretch.length; i += 1) {
+                // A copy of the command must be used, so the original isn't modified
+                command = EightBitter.proliferate({}, stretch[i]);
+                command.x = left;
+
+                // "stretch" the command by making its width equal to the screen
+                command.width = width;
+                MapsCreator.analyzePreSwitch(command, prethings, area, map);
+            }
+
+            // Add a prething at the end of all this to trigger the after part
+            command = {
+                "thing": "DetectWindow",
+                "x": left + width,
+                "y": 0,
+                "activate": EightBitter.activateSectionAfter,
+                "section": thing.section || 0
+            };
+            MapsCreator.analyzePreSwitch(command, prethings, area, map);
+        }
+
+        // Spawn the map, so new Things that should be placed will be spawned if nearby
+        MapsHandler.spawnMap(
+            "xInc",
+            MapScreener.top / EightBitter.unitsize,
+            left + (MapScreener.width / EightBitter.unitsize),
+            MapScreener.bottom / EightBitter.unitsize,
+            left
+        );
+    }
+
+    /**
+     * Activates the "after" component of a stretchable sectin. The creation
+     * commands of the stretch are loaded onto the screen as is.
+     *
+     * @param {DetectWindow} thing
+     */
+    function activateSectionAfter(thing) {
+        // Since the section was passed, do the rest of things normally
+        var EightBitter = thing.EightBitter,
+            MapsCreator = EightBitter.MapsCreator,
+            MapScreener = EightBitter.MapScreener,
+            MapsHandler = EightBitter.MapsHandler,
+            area = MapsHandler.getArea(),
+            map = MapsHandler.getMap(),
+            prethings = MapsHandler.getPreThings(),
+            section = area.sections[thing.section || 0],
+            left = (thing.left + MapScreener.left) / EightBitter.unitsize,
+            after = section.after ? section.after.creation : undefined,
+            command, i;
+
+        // If there is an after, parse each command into the current prethings array
+        if (after) {
+            for (i = 0; i < after.length; i += 1) {
+                // A copy of the command must be used, so the original isn't modified
+                command = EightBitter.proliferate({}, after[i]);
+
+                // The command's x-location must be shifted by the thing's placement
+                if (!command.x) {
+                    command.x = left;
+                } else {
+                    command.x += left;
+                }
+
+                // For Platforms that slide around, start and end are dynamic
+                if (command.sliding) {
+                    command.begin += left;
+                    command.end += left;
+                }
+
+                MapsCreator.analyzePreSwitch(command, prethings, area, map);
+            }
+        }
+
+        // Spawn the map, so new Things that should be placed will be spawned if nearby
+        MapsHandler.spawnMap(
+            "xInc",
+            MapScreener.top / EightBitter.unitsize,
+            left + (MapScreener.right / EightBitter.unitsize),
+            MapScreener.bottom / EightBitter.unitsize,
+            left
+        );
+    }
+
+
+    /* Collision functions
+    */
+
+    /**
+     * Function generator for the generic hitCharacterSolid callback. This is
+     * used repeatedly by ThingHittr to generate separately optimized Functions
+     * for different Thing types.
+     *
+     * @return {Function}
+     */
+    function generateHitCharacterSolid() {
+        /**
+         * Generic callback for when a character touches a solid. Solids that
+         * "up" kill anything that didn't cause the up, but otherwise this will
+         * normally involve the solid's collide callback being called and
+         * under/undermid checks activating.
+         *
+         * @param {Character} thing
+         * @param {Solid} other
+         */
+        return function hitCharacterSolid(thing, other) {
+            // "Up" solids are special (they kill things that aren't their .up)
+            if (other.up && thing !== other.up) {
+                return thing.EightBitter.collideCharacterSolidUp(thing, other);
+            }
+
+            other.collide(thing, other);
+
+            // If a character is bumping into the bottom, call that
+            if (thing.undermid) {
+                if (thing.undermid.bottomBump) {
+                    thing.undermid.bottomBump(thing.undermid, thing);
+                }
+            }
+            else if (thing.under && thing.under.bottomBump) {
+                thing.under.bottomBump(thing.under, thing);
+            }
+
+            // If the character is overlapping the solid, call that too
+            if (
+                thing.checkOverlaps
+                && thing.EightBitter.isCharacterOverlappingSolid(thing, other)
+            ) {
+                thing.EightBitter.markOverlap(thing, other);
+            }
+        };
+    }
+
+    /**
+     * Function generator for the generic hitCharacterCharacter callback. This
+     * is used repeatedly by ThingHittr to generate separately optimized
+     * Functions for different Thing types.
+     *
+     * @return {Function}
+     */
+    function generateHitCharacterCharacter(thing, other) {
+        /**
+         * Generic callback for when a character touches another character. The
+         * first Thing's collide callback is called unless it's a player, in
+         * which the other Thing's is.
+         *
+         * @param {Character} thing
+         * @param {Character} other
+         */
+        return function hitCharacterCharacter(thing, other) {
+            // The player calls the other's collide function, such as playerStar
+            if (thing.player) {
+                if (other.collide) {
+                    return other.collide(thing, other);
+                }
+            }
+            // Otherwise just use thing's collide function
+            else if (thing.collide) {
+                thing.collide(other, thing);
+            }
+        };
+    }
+
+    /**
+     * Collision callback used by most Items. The item's action callback will
+     * be called only if the first Thing is a player.
+     *
+     * @param {Thing} thing
+     * @param {Item} other
+     */
+    function collideFriendly(thing, other) {
+        if (thing.player) {
+            if (!thing.EightBitter.isThingAlive(other)) {
+                return;
+            }
+            if (other.action) {
+                other.action(thing, other);
+            }
+            other.death(other);
+        }
+    }
+
+    /**
+     * General callback for when a character touches a solid. This mostly
+     * determines if the character is on top (it should rest on the solid), to
+     * the side (it should shouldn't overlap), or undernearth (it also shouldn't
+     * overlap).
+     *
+     * @param {Character} thing
+     * @param {Solid} other
+     */
+    function collideCharacterSolid(thing, other) {
+        if (other.up === thing) {
+            return;
+        }
+
+        // Character on top of solid
+        if (thing.EightBitter.isCharacterOnSolid(thing, other)) {
+            if (other.hidden && !other.collideHidden) {
+                return;
+            }
+
+            if (thing.resting !== other) {
+                thing.resting = other;
+                if (thing.onResting) {
+                    thing.onResting(thing, other);
+                }
+                if (other.onRestedUpon) {
+                    other.onRestedUpon(other, thing);
+                }
+            }
+        }
+        // Solid on top of character
+        else if (thing.EightBitter.isSolidOnCharacter(other, thing)) {
+            var midx = thing.EightBitter.getMidX(thing);
+
+            if (midx > other.left && midx < other.right) {
+                thing.undermid = other;
+            } else if (other.hidden && !other.collideHidden) {
+                return;
+            }
+
+            if (!thing.under) {
+                thing.under = [other];
+            } else {
+                thing.under.push(other);
+            }
+
+            if (thing.player) {
+                thing.keys.jump = 0;
+                thing.EightBitter.setTop(
+                    thing, other.bottom - thing.toly + other.yvel
+                );
+            }
+
+            thing.yvel = other.yvel;
+        }
+
+        if (other.hidden && !other.collideHidden) {
+            return;
+        }
+
+        // Character bumping into the side of the solid
+        if (
+            thing.resting !== other
+            && !thing.EightBitter.isCharacterBumpingSolid(thing, other)
+            && !thing.EightBitter.isThingOnThing(thing, other)
+            && !thing.EightBitter.isThingOnThing(other, thing)
+            && !thing.under
+        ) {
+            // Character to the left of the solid
+            if (thing.right <= other.right) {
+                thing.xvel = Math.min(thing.xvel, 0);
+                thing.EightBitter.shiftHoriz(
+                    thing,
+                    Math.max(
+                        other.left + thing.EightBitter.unitsize - thing.right,
+                        thing.EightBitter.unitsize / -2
+                    )
+                );
+            }
+            // Character to the right of the solid
+            else {
+                thing.xvel = Math.max(thing.xvel, 0);
+                thing.EightBitter.shiftHoriz(
+                    thing,
+                    Math.min(
+                        other.right - thing.EightBitter.unitsize - thing.left,
+                        thing.EightBitter.unitsize / 2
+                    )
+                );
+            }
+
+            // Non-players flip horizontally
+            if (!thing.player) {
+                if (!thing.noflip) {
+                    thing.moveleft = !thing.moveleft;
+                }
+                // Some items require fancy versions (e.g. Shell)
+                if (thing.group === "item") {
+                    thing.collide(other, thing);
+                }
+            }
+            // Players trigger other actions (e.g. Pipe's mapExitPipeHorizontal)
+            else if (other.actionLeft) {
+                thing.EightBitter.ModAttacher.fireEvent(
+                    "onPlayerActionLeft", thing, other
+                );
+                other.actionLeft(thing, other, other.transport);
+            }
+        }
+    }
+
+    /**
+     * Collision callback for a character hitting an "up" solid. If it has an
+     * onCollideUp callback that is called; otherwise, it is killed.
+     *
+     * @param {Character} thing
+     * @param {Solid} other
+     */
+    function collideCharacterSolidUp(thing, other) {
+        if (thing.onCollideUp) {
+            thing.onCollideUp(thing, other);
+        } else {
+            thing.EightBitter.scoreOn(thing.scoreBelow, thing);
+            thing.death(thing, 2);
+        }
+    }
+
+    /**
+     * Collision callback for an item hitting an "up" solid. Items just hop
+     * and switch direction.
+     *
+     * @param {Item} thing
+     * @param {Solid} other
+     */
+    function collideUpItem(thing, other) {
+        thing.EightBitter.animateCharacterHop(thing);
+        thing.moveleft = thing.EightBitter.objectToLeft(thing, other);
+    }
+
+    /**
+     * Collision callback for a floating coin being hit by an "up" solid. It is
+     * animated, as if it were hit as the contents of a solid.
+     *
+     * @param {Coin} thing
+     * @param {Solid} other
+     */
+    function collideUpCoin(thing, other) {
+        thing.blockparent = other;
+        thing.animate(thing, other);
+    }
+
+    /**
+     * Collision callback for a player hitting a regular Coin. The Coin
+     * disappears but points and Coin totals are both increased, along with
+     * the "Coin" sound being played.
+     *
+     * @param {Player} thing
+     * @param {Coin} other
+     */
+    function collideCoin(thing, other) {
+        if (!thing.player) {
+            return;
+        }
+
+        thing.EightBitter.AudioPlayer.play("Coin");
+        thing.EightBitter.StatsHolder.increase("score", 200);
+        thing.EightBitter.StatsHolder.increase("coins", 1);
+        thing.EightBitter.killNormal(other);
+    }
+
+    /**
+     * Collision callback for a player hitting a Star Coin. The Star Coin
+     * disappears and points are increased by a large amount.
+     *
+     * @param {Player} thing
+     * @param {StarCoin} other
+     */
+    function collideStarCoin(thing, other) {
+        if (!thing.player) {
+            return;
+        }
+
+        thing.EightBitter.AudioPlayer.play("Coin");
+        thing.EightBitter.StatsHolder.increase("score", 1000);
+        thing.EightBitter.StatsHolder.increase("coins", 10);
+        thing.EightBitter.killNormal(other);
+    }
+
+    /**
+     * Collision callback for a player hitting a Star. The Star is killed, and
+     * the playerStarUp trigger is called on the Thing.
+     *
+     * @param {Player} thing
+     * @param {Star} other
+     */
+    function collideStar(thing, other) {
+        if (!thing.player || thing.star) {
+            return;
+        }
+
+        thing.EightBitter.playerStarUp(thing);
+        thing.EightBitter.ModAttacher.fireEvent("onCollideStar", thing, other);
+    }
+
+    /**
+     * Collision callback for a character being hit by a fireball. It will
+     * most likely be killed with an explosion unless it has the nofiredeath
+     * flag, in which case only the fireball dies.
+     *
+     * @param {Character} thing
+     * @param {Fireball} other
+     */
+    function collideFireball(thing, other) {
+        if (
+            !thing.EightBitter.isThingAlive(thing)
+            || thing.height < thing.EightBitter.unitsize
+        ) {
+            return;
+        }
+
+        if (thing.nofire) {
+            if (thing.nofire > 1) {
+                other.death(other);
+            }
+            return;
+        }
+
+        if (thing.nofiredeath) {
+            thing.EightBitter.AudioPlayer.playLocal(
+                "Bump", thing.EightBitter.getMidX(other)
+            );
+            thing.death(thing);
+        } else {
+            thing.EightBitter.AudioPlayer.playLocal(
+                "Kick", thing.EightBitter.getMidX(other)
+            );
+            thing.death(thing, 2);
+            thing.EightBitter.scoreOn(thing.scoreFire, thing);
+        }
+
+        other.death(other);
+    }
+
+    /**
+     * Collision callback for hitting a CastleFireball. The character is killed
+     * unless it has the star flag, in which case the CastleFireball is.
+     *
+     * @param {Character} thing
+     * @param {CastleFireball} other
+     */
+    function collideCastleFireball(thing, other) {
+        if (thing.star) {
+            other.death(other);
+        } else {
+            thing.death(thing);
+        }
+    }
+
+    /**
+     * Collision callback for when a character hits a Shell. This covers various
+     * cases, such as deaths, side-to-side Shell collisions, player stomps, and
+     * so on.
+     *
+     * @param {Character} thing
+     * @param {Shell} other
+     */
+    function collideShell(thing, other) {
+        // If only one is a shell, it should be other, not thing
+        if (thing.shell) {
+            if (other.shell) {
+                return thing.EightBitter.collideShellShell(thing, other);
+            }
+            return thing.EightBitter.collideShell(thing, other);
+        }
+
+        // Hitting a solid (e.g. wall)
+        if (thing.groupType === "Solid") {
+            return thing.EightBitter.collideShellSolid(thing, other);
+        }
+
+        // Hitting the player
+        if (thing.player) {
+            return thing.EightBitter.collideShellPlayer(thing, other);
+        }
+
+        // Assume anything else to be an enemy, which only moving shells kill
+        if (other.xvel) {
+            thing.EightBitter.killFlip(thing);
+            if (thing.shellspawn) {
+                thing = thing.EightBitter.killSpawn(thing);
+            }
+
+            thing.EightBitter.AudioPlayer.play("Kick");
+            thing.EightBitter.scoreOn(
+                thing.EightBitter.findScore(other.enemyhitcount), thing
+            );
+            other.enemyhitcount += 1;
+        } else {
+            thing.moveleft = thing.EightBitter.objectToLeft(thing, other);
+        }
+    }
+
+    /**
+     * Collision callback for a solid being hit by a Shell. The Shell will
+     * bounce the opposition direction.
+     *
+     * @param {Solid} thing
+     * @param {Shell} other
+     */
+    function collideShellSolid(thing, other) {
+        if (other.right < thing.right) {
+            thing.EightBitter.AudioPlayer.playLocal("Bump", thing.left);
+            thing.EightBitter.setRight(other, thing.left);
+            other.xvel = -other.speed;
+            other.moveleft = true;
+        } else {
+            thing.EightBitter.AudioPlayer.playLocal("Bump", thing.right);
+            thing.EightBitter.setLeft(other, thing.right);
+            other.xvel = other.speed;
+            other.moveleft = false;
+        }
+    }
+
+    /**
+     * Collision callback for when the player hits a Shell. This covers all the
+     * possible scenarios, and is much larger than common sense dictates.
+     *
+     * @param {Player} thing
+     * @param {Shell} other
+     */
+    function collideShellPlayer(thing, other) {
+        var shelltoleft = thing.EightBitter.objectToLeft(other, thing),
+            playerjump = thing.yvel > 0 && (
+                thing.bottom <= other.top + thing.EightBitter.unitsize * 2
+            );
+
+        // Star players kill the shell no matter what
+        if (thing.star) {
+            thing.EightBitter.scorePlayerShell(thing, other);
+            other.death(other, 2);
+            return;
+        }
+
+        // If the shell is already being landed on by the player, see if it's
+        // still being pushed to the side, or has reversed direction (is deadly)
+        if (other.landing) {
+            // Equal shelltoleft measurements: it's still being pushed
+            if (other.shelltoleft === shelltoleft) {
+                // Tepmorarily increase the landing count of the shell; if it is
+                // just being started, that counts as the score hit
+                other.landing += 1;
+                if (other.landing === 1) {
+                    thing.EightBitter.scorePlayerShell(thing, other);
+                }
+                thing.EightBitter.TimeHandler.addEvent(function (other) {
+                    other.landing -= 1;
+                }, 2, other);
+            }
+            // Different shelltoleft measurements: it's deadly
+            else {
+                thing.death(thing);
+            }
+            return;
+        }
+
+        // If the shell is being kicked by the player, either by hitting a still
+        // shell or jumping onto an already moving one
+        if (other.xvel === 0 || playerjump) {
+            // Reset any signs of peeking from the shell
+            other.counting = 0;
+
+            // If the shell is standing still, make it move
+            if (other.xvel === 0) {
+                thing.EightBitter.AudioPlayer.play("Kick");
+                thing.EightBitter.scorePlayerShell(thing, other);
+                if (shelltoleft) {
+                    other.moveleft = true;
+                    other.xvel = -other.speed;
+                } else {
+                    other.moveleft = false;
+                    other.xvel = other.speed;
+                }
+                other.hitcount += 1;
+                thing.EightBitter.TimeHandler.addEvent(function (other) {
+                    other.hitcount -= 1;
+                }, 2, other);
+            }
+            // Otherwise it was moving, but should now be still
+            else {
+                other.xvel = 0;
+            }
+
+            if (other.peeking) {
+                other.peeking = 0;
+                thing.EightBitter.removeClass(other, "peeking");
+                other.height -= thing.EightBitter.unitsize / 8;
+                thing.EightBitter.updateSize(other);
+            }
+
+            // If the player is landing on the shell (with movements and xvels
+            // already set), the player should then jump up a bit
+            if (playerjump) {
+                thing.EightBitter.AudioPlayer.play("Kick");
+
+                if (!other.xvel) {
+                    thing.EightBitter.jumpEnemy(thing, other);
+                    thing.yvel *= 2;
+                    // thing.EightBitter.scorePlayerShell(thing, other);
+                    thing.EightBitter.setBottom(
+                        thing, other.top - thing.EightBitter.unitsize, true
+                    );
+                } else {
+                    // thing.EightBitter.scorePlayerShell(thing, other);
+                }
+
+                other.landing += 1;
+                other.shelltoleft = shelltoleft;
+                thing.EightBitter.TimeHandler.addEvent(function (other) {
+                    other.landing -= 1;
+                }, 2, other);
+            }
+        }
+        // Since the player is touching the shell normally, that's a death if
+        // the shell isn't moving away
+        else {
+            if (!other.hitcount && (
+                (shelltoleft && other.xvel > 0)
+                || (!shelltoleft && other.xvel < 0)
+            )) {
+                thing.death(thing);
+            }
+        }
+    }
+
+    /**
+     * Collision callback for two Shells. If one is moving, it kills the other;
+     * otherwise, they bounce off.
+     *
+     * @param {Shell} thing
+     * @param {Shell} other
+     */
+    function collideShellShell(thing, other) {
+        if (thing.xvel !== 0) {
+            if (other.xvel !== 0) {
+                var temp = thing.xvel;
+                thing.xvel = other.xvel;
+                other.xvel = temp;
+
+                thing.EightBitter.shiftHoriz(thing, thing.xvel);
+                thing.EightBitter.shiftHoriz(other, other.xvel);
+            } else {
+                thing.EightBitter.StatsHolder.increase("score", 500);
+                other.death(other);
+            }
+        } else {
+            thing.EightBitter.StatsHolder.increase("score", 500);
+            thing.death(thing);
+        }
+    }
+
+    /**
+     * Collision callback for a general character hitting an enemy. This covers
+     * many general cases, most of which involve a player and an enemy.
+     *
+     * @param {Character} thing
+     * @param {Enemy} other
+     */
+    function collideEnemy(thing, other) {
+        // If either is a player, make it thing (not other)
+        if (!thing.player && other.player) {
+            return thing.EightBitter.collideEnemy(thing, other);
+        }
+
+        // Death: nothing happens
+        if (
+            !thing.EightBitter.isThingAlive(thing)
+            || !thing.EightBitter.isThingAlive(other)
+        ) {
+            return;
+        }
+
+        // Items
+        if (thing.group === "item") {
+            if (thing.collidePrimary) {
+                return thing.collide(other, thing);
+            }
+            return;
+        }
+
+
+        // For non-players, it's just to characters colliding: they bounce
+        if (!thing.player) {
+            thing.moveleft = thing.EightBitter.objectToLeft(thing, other);
+            other.moveleft = !thing.moveleft;
+            return;
+        }
+
+        // Player landing on top of an enemy
+        if (
+            (thing.star && !other.nostar)
+            || (
+                !thing.EightBitter.MapScreener.underwater
+                && (!other.deadly && isThingOnThing(thing, other))
+            )
+        ) {
+            // Enforces toly (not touching means stop)
+            if (thing.EightBitter.isCharacterAboveEnemy(thing, other)) {
+                return;
+            }
+
+            // A star player just kills the enemy, no matter what
+            if (thing.star) {
+                other.nocollide = true;
+                other.death(other, 2);
+                thing.EightBitter.scoreOn(other.scoreStar, other);
+                thing.EightBitter.AudioPlayer.play("Kick");
+            }
+            // A non-star player kills the enemy with spawn, and hops
+            else {
+                thing.EightBitter.setBottom(
+                    thing,
+                    Math.min(
+                        thing.bottom, other.top + thing.EightBitter.unitsize
+                    )
+                );
+                thing.EightBitter.TimeHandler.addEvent(
+                    jumpEnemy, 0, thing, other
+                );
+
+                other.death(other, thing.star ? 2 : 0);
+
+                thing.EightBitter.addClass(thing, "hopping");
+                thing.EightBitter.removeClasses(
+                    thing, "running skidding jumping one two three"
+                );
+                thing.hopping = true;
+
+                if (thing.power === 1) {
+                    thing.EightBitter.setPlayerSizeSmall(thing);
+                }
+            }
+        }
+        // Player being landed on by an enemy
+        else if (!thing.EightBitter.isCharacterAboveEnemy(thing, other)) {
+            thing.death(thing);
+        }
+    }
+
+
+    /**
+     * Collision callback for a character bumping into the bottom of a solid.
+     * Only players cause the solid to jump and be considered "up", though large
+     * players will kill solids that have the breakable flag on. If the solid
+     * does jump and has contents, they emerge.
+     *
+     * @param {Solid} thing
+     * @param {Character} other
+     */
+    function collideBottomBrick(thing, other) {
+        if (other.solid && !thing.solid) {
+            return thing.EightBitter.collideBottomBrick(other, thing);
+        }
+
+        if (thing.up || !other.player) {
+            return;
+        }
+
+        thing.EightBitter.AudioPlayer.play("Bump");
+
+        if (thing.used) {
+            return;
+        }
+
+        thing.up = other;
+        if (other.power > 1 && thing.breakable && !thing.contents) {
+            thing.EightBitter.TimeHandler.addEvent(
+                thing.EightBitter.killBrick, 2, thing, other
+            );
+            return;
+        }
+
+        thing.EightBitter.animateSolidBump(thing);
+
+        if (thing.contents) {
+            thing.EightBitter.TimeHandler.addEvent(function () {
+                var output = thing.EightBitter.animateSolidContents(thing, other);
+
+                if (thing.contents !== "Coin") {
+                    thing.EightBitter.animateBlockBecomesUsed(thing);
+                } else {
+                    if (thing.lastcoin) {
+                        thing.EightBitter.animateBlockBecomesUsed(thing);
+                    } else {
+                        thing.EightBitter.TimeHandler.addEvent(function () {
+                            thing.lastcoin = true;
+                        }, 245);
+                    }
+                }
+            }, 7);
+        }
+    }
+
+    /**
+     * Collision callback for the player hitting the bottom of a Block. Unused
+     * Blocks have their contents emerge (by default a Coin), while used Blocks
+     * just have a small bump noise played.
+     *
+     * @param {Player} thing
+     * @param {Solid} other
+     */
+    function collideBottomBlock(thing, other) {
+        if (other.solid && !thing.solid) {
+            return thing.EightBitter.collideBottomBlock(other, thing);
+        }
+
+        if (thing.up || !other.player) {
+            return;
+        }
+
+        if (thing.used) {
+            thing.EightBitter.AudioPlayer.play("Bump");
+            return;
+        }
+
+        thing.used = true;
+        thing.hidden = false;
+        thing.up = other;
+
+        thing.EightBitter.animateSolidBump(thing);
+        thing.EightBitter.removeClass(thing, "hidden");
+        thing.EightBitter.switchClass(thing, "unused", "used");
+        thing.EightBitter.TimeHandler.addEvent(
+            thing.EightBitter.animateSolidContents, 7, thing, other
+        );
+    }
+
+    /**
+     * Collision callback for Vines. The player becomes "attached" to the Vine
+     * and starts climbing it, with movement set to movePlayerVine.
+     *
+     * @param {Player} thing
+     * @param {Solid} other
+     */
+    function collideVine(thing, other) {
+        if (!thing.player || thing.attachedSolid || thing.climbing) {
+            return;
+        }
+
+        if (thing.bottom > other.bottom + thing.EightBitter.unitsize * 2) {
+            return;
+        }
+
+        other.attachedCharacter = thing;
+        thing.attachedSolid = other;
+
+        thing.nofall = true;
+        thing.checkOverlaps = false;
+        thing.resting = undefined;
+
+        // To the left of the vine
+        if (thing.right < other.right) {
+            thing.lookleft = false;
+            thing.moveleft = false;
+            thing.attachedDirection = -1;
+            thing.EightBitter.unflipHoriz(thing);
+        }
+        // To the right of the vine
+        else {
+            thing.lookleft = true;
+            thing.moveleft = true;
+            thing.attachedDirection = 1;
+            thing.EightBitter.flipHoriz(thing);
+        }
+
+        thing.EightBitter.thingPauseVelocity(thing);
+        thing.EightBitter.addClass(thing, "climbing");
+        thing.EightBitter.removeClasses(
+            thing, "running", "jumping", "skidding"
+        );
+
+        thing.EightBitter.TimeHandler.cancelClassCycle(thing, "running");
+        thing.EightBitter.TimeHandler.addClassCycle(
+            thing, ["one", "two"], "climbing"
+        );
+
+        thing.attachedLeft = !thing.EightBitter.objectToLeft(thing, other);
+        thing.attachedOff = thing.attachedLeft ? 1 : -1;
+
+        thing.movement = thing.EightBitter.movePlayerVine;
+    }
+
+    /**
+     * Collision callback for a character hitting a Springboard. This acts as a
+     * normal solid to non-players, and only acts as a spring if the player is
+     * above it and moving down.
+     *
+     * @param {Character} thing
+     * @param {Springboard} other
+     */
+    function collideSpringboard(thing, other) {
+        if (
+            thing.player && thing.yvel >= 0 && !other.tension
+            && thing.EightBitter.isCharacterOnSolid(thing, other)
+        ) {
+            other.tension = other.tensionSave = Math.max(
+                thing.yvel * 0.77,
+                thing.EightBitter.unitsize
+            );
+            thing.movement = thing.EightBitter.movePlayerSpringboardDown;
+            thing.spring = other;
+            thing.xvel /= 2.8;
+        } else {
+            thing.EightBitter.collideCharacterSolid(thing, other);
+        }
+    }
+
+    /**
+     * Collision callback for a character hitting a WaterBlocker on the top of
+     * an underwater area. It simply stops them from moving up.
+     *
+     * @param {Character} thing
+     * @param {WaterBlocker} other
+     */
+    function collideWaterBlocker(thing, other) {
+        thing.EightBitter.collideCharacterSolid(thing, other);
+    }
+
+    /**
+     * Collision callback for the DetectCollision on a flagpole at the end of an
+     * EndOutsideCastle. The player becomes invincible and starts sliding down
+     * the flagpole, while all other Things are killed. A score calculated by
+     * scorePlayerFlag is shown at the base of the pole and works its way up.
+     * The collideFlagBottom callback will be fired when the player reaches the
+     * bottom.
+     *
+     * @param {Player} thing
+     * @param {DetectCollision} other
+     */
+    function collideFlagpole(thing, other) {
+        if (thing.bottom > other.bottom) {
+            return;
+        }
+
+        var height = (other.bottom - thing.bottom) | 0,
+            scoreAmount = scorePlayerFlag(
+                thing, height / thing.EightBitter.unitsize
+            ),
+            scoreThing = thing.EightBitter.ObjectMaker.make(
+                "Text" + scoreAmount
+            );
+
+        // This is a cutscene. No movement, no deaths, no scrolling.
+        thing.star = true;
+        thing.nocollidechar = true;
+        thing.EightBitter.MapScreener.nokeys = true;
+        thing.EightBitter.MapScreener.notime = true;
+        thing.EightBitter.MapScreener.canscroll = false;
+
+        // Kill all other characters and pause the player next to the pole
+        thing.EightBitter.killNPCs();
+        thing.EightBitter.thingPauseVelocity(thing);
+        thing.EightBitter.setRight(
+            thing, other.left + thing.EightBitter.unitsize * 3
+        );
+        thing.EightBitter.killNormal(other);
+
+        // The player is now climbing down the pole
+        thing.EightBitter.removeClasses(thing, "running jumping skidding");
+        thing.EightBitter.addClass(thing, "climbing animated");
+        thing.EightBitter.TimeHandler.addClassCycle(
+            thing, ["one", "two"], "climbing"
+        );
+
+        // Animate the Flag to the base of the pole
+        thing.EightBitter.TimeHandler.addEventInterval(
+            thing.EightBitter.shiftVert,
+            1,
+            64,
+            other.collection.Flag,
+            thing.EightBitter.unitsize
+        );
+
+        // Add a ScoreText element at the bottom of the flag and animate it up
+        thing.EightBitter.addThing(scoreThing, other.right, other.bottom);
+        thing.EightBitter.TimeHandler.addEventInterval(
+            thing.EightBitter.shiftVert,
+            1,
+            72,
+            scoreThing,
+            -thing.EightBitter.unitsize
+        );
+        thing.EightBitter.TimeHandler.addEvent(
+            thing.EightBitter.StatsHolder.increase, 72, "score", scoreAmount
+        );
+
+        // All audio stops, and the flagpole clip is played
+        thing.EightBitter.AudioPlayer.clearAll();
+        thing.EightBitter.AudioPlayer.clearTheme();
+        thing.EightBitter.AudioPlayer.play("Flagpole");
+
+        thing.EightBitter.TimeHandler.addEventInterval(function () {
+            // While the player hasn't reached the bottom yet, slide down
+            if (thing.bottom < other.bottom) {
+                thing.EightBitter.shiftVert(thing, thing.EightBitter.unitsize);
+                return;
+            }
+
+            // If the flag hasn't reached it but the player has, don't move yet
+            if ((other.collection.Flag.bottom | 0) < (other.bottom | 0)) {
+                return;
+            }
+
+            // The player is done climbing: trigger the flag bottom collision
+            thing.movement = false;
+            thing.EightBitter.setBottom(thing, other.bottom);
+            thing.EightBitter.TimeHandler.cancelClassCycle(
+                thing, "climbing"
+            );
+            thing.EightBitter.TimeHandler.addEvent(function () {
+                thing.EightBitter.collideFlagBottom(thing, other);
+            }, 21);
+
+            return true;
+        }, 1, Infinity);
+    }
+
+    /**
+     * Collision callback for when a player hits the bottom of a flagpole. It is
+     * flipped horizontally, shifted to the other side of the pole, and the
+     * animatePlayerOffPole callback is quickly timed.
+     *
+     * @param {Player} thing
+     * @param {Solid} other
+     */
+    function collideFlagBottom(thing, other) {
+        thing.keys.run = 1;
+        thing.maxspeed = thing.walkspeed;
+
+        thing.EightBitter.flipHoriz(thing);
+        thing.EightBitter.shiftHoriz(
+            thing, (thing.width + 1) * thing.EightBitter.unitsize
+        );
+
+        thing.EightBitter.TimeHandler.addEvent(function () {
+            thing.EightBitter.AudioPlayer.play("Stage Clear");
+            thing.EightBitter.animatePlayerOffPole(thing, true);
+        }, 14);
+    }
+
+    /**
+     * Collision callback for the player hitting a CastleAxe. The player and
+     * screen are paused for 140 steps (other callbacks should be animating
+     * the custcene).
+     *
+     * @param {Player} thing
+     * @param {CastleAxe} other
+     */
+    function collideCastleAxe(thing, other) {
+        if (!thing.EightBitter.isThingAlive(thing)) {
+            return;
+        }
+
+        if (
+            thing.right < other.left + other.EightBitter.unitsize
+            || thing.bottom > other.bottom - other.EightBitter.unitsize
+        ) {
+            return;
+        }
+
+        thing.EightBitter.thingPauseVelocity(thing);
+        thing.EightBitter.killNormal(other);
+        thing.EightBitter.killNPCs();
+
+        thing.EightBitter.AudioPlayer.clearTheme();
+        thing.EightBitter.MapScreener.nokeys = true;
+        thing.EightBitter.MapScreener.notime = true;
+
+        thing.EightBitter.TimeHandler.addEvent(function () {
+            thing.keys.run = 1;
+            thing.maxspeed = thing.walkspeed;
+            thing.EightBitter.thingResumeVelocity(thing);
+            thing.yvel = 0;
+            thing.EightBitter.MapScreener.canscroll = true;
+            thing.EightBitter.AudioPlayer.play("World Clear");
+        }, 140);
+    }
+
+    /**
+     * Collision callback for a player hitting the DetectCollision placed next
+     * a CastleDoor in EndOutsideCastle. Time is converted one step at a time to
+     * score, after which animateEndLevelFireworks is called.
+     *
+     * @param {Player} thing
+     * @param {DetectCollision} other
+     */
+    function collideCastleDoor(thing, other) {
+        var time = String(thing.EightBitter.StatsHolder.get("time")),
+            numFireworks = Number(time[time.length - 1]);
+
+        thing.EightBitter.killNormal(thing);
+        if (!thing.player) {
+            return;
+        }
+
+        if (!(numFireworks === 1 || numFireworks === 3 || numFireworks === 6)) {
+            numFireworks = 0;
+        }
+
+        if (thing.EightBitter.StatsHolder.get("time") === Infinity) {
+            thing.EightBitter.animateEndLevelFireworks(thing, other, numFireworks);
+            return;
+        }
+
+        thing.EightBitter.TimeHandler.addEventInterval(function () {
+            thing.EightBitter.StatsHolder.decrease("time");
+            thing.EightBitter.StatsHolder.increase("score", 50);
+            thing.EightBitter.AudioPlayer.play("Coin");
+
+            if (thing.EightBitter.StatsHolder.get("time") <= 0) {
+                thing.EightBitter.TimeHandler.addEvent(function () {
+                    thing.EightBitter.animateEndLevelFireworks(thing, other, numFireworks);
+                }, 35);
+                return true;
+            }
+        }, 1, Infinity);
+    }
+
+    /**
+     * Collision callback for a player reaching a castle's NPC. The ending text
+     * chunks are revealed in turn, after which collideLevelTransport is called.
+     *
+     * @param {Player} thing
+     * @param {DetectCollision} other
+     */
+    function collideCastleNPC(thing, other) {
+        var keys = other.collection.npc.collectionKeys,
+            interval = 140,
+            i = 0,
+            letters, j;
+
+        thing.keys.run = 0;
+        thing.EightBitter.killNormal(other);
+
+        thing.EightBitter.TimeHandler.addEventInterval(function () {
+            letters = other.collection[keys[i]].children;
+
+            for (j = 0; j < letters.length; j += 1) {
+                if (letters[j].title !== "TextSpace") {
+                    letters[j].hidden = false;
+                }
+            }
+
+            i += 1;
+        }, interval, keys.length);
+
+        thing.EightBitter.TimeHandler.addEvent(function () {
+            thing.EightBitter.collideLevelTransport(thing, other);
+        }, (interval * keys.length) + 280);
+    }
+
+    /**
+     * Collision callback for a player hitting the transportation Platform in
+     * cloud worlds. The player collides with it as normal for solids, but if
+     * the player is then resting on it, it becomes a normal moving platform
+     * with only horizontal momentum.
+     *
+     * @param {Player} thing
+     * @param {Solid} other
+     */
+    function collideTransport(thing, other) {
+        if (!thing.player) {
+            return;
+        }
+
+        thing.EightBitter.collideCharacterSolid(thing, other);
+        if (thing.resting !== other) {
+            return;
+        }
+
+        other.xvel = thing.EightBitter.unitsize / 2;
+        other.movement = thing.EightBitter.movePlatform;
+        other.collide = thing.EightBitter.collideCharacterSolid;
+    }
+
+    /**
+     * General collision callback for DetectCollision Things. The real activate
+     * callback is only hit if the Thing is a player; otherwise, an optional
+     * activateFail may be activated. The DetectCollision is then killed if it
+     * doesn't have the noActivateDeath flag.
+     *
+     * @param {Thing} thing
+     * @param {DetectCollision} other
+     */
+    function collideDetector(thing, other) {
+        if (!thing.player) {
+            if (other.activateFail) {
+                other.activateFail(thing);
+            }
+            return;
+        }
+
+        other.activate(thing, other);
+
+        if (!other.noActivateDeath) {
+            thing.EightBitter.killNormal(other);
+        }
+    }
+
+    /**
+     * Collision callback for level transports (any Thing with a .transport
+     * attribute). Depending on the transport, either the map or location are
+     * shifted to it.
+     *
+     * @param {Player} thing
+     * @param {Thing} other
+     */
+    function collideLevelTransport(thing, other) {
+        var transport = other.transport;
+
+        if (!thing.player) {
+            return;
+        }
+
+        if (typeof transport === "undefined") {
+            throw new Error("No transport given to collideLevelTransport");
+        }
+
+        if (transport.constructor === String) {
+            thing.EightBitter.setLocation(transport);
+        } else if (typeof transport.map !== "undefined") {
+            thing.EightBitter.setMap(transport.map);
+        } else if (typeof transport.location !== "undefined") {
+            thing.EightBitter.setLocation(transport.location);
+        } else {
+            throw new Error("Unknown transport type:" + transport);
+        }
+    }
+
+
+    /* Movement functions
+    */
+
+    /**
+     * Base, generic movement Function for simple characters. The Thing moves
+     * at a constant rate in either the x or y direction, and switches direction
+     * only if directed by the engine (e.g. when it hits a Solid)
+     *
+     * @param {Character} thing
+     * @remarks thing.speed is the only required member attribute; .direction
+     *          and .moveleft should be set by the game engine.
+     */
+    function moveSimple(thing) {
+        // If the thing is looking away from the intended direction, flip it
+        if (thing.direction != thing.moveleft) {
+            // thing.moveleft is truthy: it should now be looking to the right
+            if (thing.moveleft) {
+                thing.xvel = -thing.speed;
+                if (!thing.noflip) {
+                    thing.EightBitter.unflipHoriz(thing);
+                }
+            }
+            // thing.moveleft is falsy: it should now be looking to the left
+            else {
+                thing.xvel = thing.speed;
+                if (!thing.noflip) {
+                    thing.EightBitter.flipHoriz(thing);
+                }
+            }
+            thing.direction = thing.moveleft;
+        }
+    }
+
+    /**
+     * Extension of the moveSimple movement Function for Things that shouldn't
+     * fall off the edge of their resting blocks
+     *
+     * @param {Character} thing
+     */
+    function moveSmart(thing) {
+        // Start off by calling moveSimple for normal movement
+        thing.EightBitter.moveSimple(thing);
+
+        // If this isn't resting, it's the same as moveSimple
+        if (thing.yvel !== 0) {
+            return;
+        }
+
+        if (!thing.resting || !thing.EightBitter.isCharacterOnResting(thing, thing.resting)) {
+            if (thing.moveleft) {
+                thing.EightBitter.shiftHoriz(thing, thing.EightBitter.unitsize, true);
+            } else {
+                thing.EightBitter.shiftHoriz(thing, -thing.EightBitter.unitsize, true);
+            }
+            thing.moveleft = !thing.moveleft;
+        }
+
+
+        // // Check for being over the edge in the direction of movement
+        // if (thing.moveleft) {
+            // if (thing.left + thing.EightBitter.unitsize <= thing.resting.left) {
+                // thing.EightBitter.shiftHoriz(thing, thing.EightBitter.unitsize);
+                // thing.moveleft = false;
+            // }
+        // } else {
+            // if (thing.right - thing.EightBitter.unitsize >= thing.resting.right) {
+                // thing.EightBitter.shiftHoriz(thing, -thing.EightBitter.unitsize);
+                // thing.moveleft = true;
+            // }
+        // }
+    }
+
+    /**
+     * Extension of the moveSimple movement Function for Things that should
+     * jump whenever they start resting.
+     *
+     * @param {Character} thing
+     * @remarks thing.jumpheight is required to know how high to jump
+     */
+    function moveJumping(thing) {
+        // Start off by calling moveSimple for normal movement
+        thing.EightBitter.moveSimple(thing);
+
+        // If .resting, jump!
+        if (thing.resting) {
+            thing.yvel = -Math.abs(thing.jumpheight);
+            thing.resting = undefined;
+        }
+    }
+
+    /**
+     * Movement Function for Things that slide back and forth, such as
+     * HammerBros and Lakitus.
+     *
+     * @remarks thing.counter must be a number set elsewhere, such as in a spawn
+     *          Function.
+     */
+    function movePacing(thing) {
+        thing.counter += .007;
+        thing.xvel = Math.sin(Math.PI * thing.counter) / 2.1;
+    }
+
+    /**
+     * Movement Function for HammerBros. They movePacing, look towards the
+     * player, and have the nocollidesolid flag if they're jumping up or
+     * intentionally falling through a solid.
+     *
+     * @param {HammerBro} thing
+     */
+    function moveHammerBro(thing) {
+        thing.EightBitter.movePacing(thing);
+        thing.EightBitter.lookTowardsPlayer(thing);
+        thing.nocollidesolid = thing.yvel < 0 || thing.falling;
+    }
+
+    /**
+     * Movement Function for Bowser. Bowser always faces the player and
+     * movePaces if he's to the right of the player, or moves to the right if
+     * he's to the left.
+     *
+     * @param {Bowser} thing
+     */
+    function moveBowser(thing) {
+        // Facing to the right
+        if (thing.flipHoriz) {
+            // To the left of player: walk to the right
+            if (
+                thing.EightBitter.objectToLeft(thing, thing.EightBitter.player)
+            ) {
+                thing.EightBitter.moveSimple(thing);
+            }
+            // To the right of player: look to the left and movePacing as normal
+            else {
+                thing.lookleft = thing.moveleft = true;
+                thing.EightBitter.unflipHoriz(thing);
+                thing.EightBitter.movePacing(thing);
+            }
+        }
+        // Facing to the left
+        else {
+            // To the left of player: look and walk to the right
+            if (
+                thing.EightBitter.objectToLeft(thing, thing.EightBitter.player)
+            ) {
+                thing.lookleft = thing.moveleft = false;
+                thing.EightBitter.flipHoriz(thing);
+                thing.EightBitter.moveSimple(thing);
+            }
+            // To the right of the player: movePacing as normal
+            else {
+                thing.EightBitter.movePacing(thing);
+            }
+        }
+    }
+
+    /**
+     *
+     */
+    function moveBowserFire(thing) {
+        if (Math.round(thing.bottom) === Math.round(thing.ylev)) {
+            thing.movement = undefined;
+            return;
+        }
+        thing.EightBitter.shiftVert(
+            thing,
+            Math.min(Math.max(0, thing.ylev - thing.bottom), thing.EightBitter.unitsize)
+        );
+    }
+
+    /**
+     * Movement function for Things that float up and down (vertically).
+     * If the Thing has reached thing.begin or thing.end, it gradually switches
+     * thing.yvel
+     *
+     * @param {Thing} thing
+     * @remarks thing.maxvel is used as the maximum absolute speed vertically
+     * @remarks thing.begin and thing.end are used as the vertical endpoints;
+     *          .begin is the bottom and .end is the top (since begin <= end)
+     */
+    function moveFloating(thing) {
+        // If above the endpoint:
+        if (thing.top <= thing.end) {
+            thing.yvel = Math.min(thing.yvel + thing.EightBitter.unitsize / 64, thing.maxvel);
+        }
+        // If below the endpoint:
+        else if (thing.bottom >= thing.begin) {
+            thing.yvel = Math.max(thing.yvel - thing.EightBitter.unitsize / 64, -thing.maxvel);
+        }
+
+        // Deal with velocities and whether the player is resting on this
+        thing.EightBitter.movePlatform(thing);
+    }
+
+    /**
+     * Actual movement Function for Things that float sideways (horizontally).
+     * If the Thing has reached thing.begin or thing.end, it gradually switches
+     * thing.xvel
+     *
+     * @param {Thing} thing
+     * @remarks thing.maxvel is used as the maximum absolute speed horizontally
+     * @remarks thing.begin and thing.end are used as the horizontal endpoints;
+     *          .begin is the left and .end is the right (since begin <= end)
+     */
+    function moveSliding(thing) {
+        // If to the left of the endpoint:
+        if (thing.EightBitter.MapScreener.left + thing.left <= thing.begin) {
+            thing.xvel = Math.min(
+                thing.xvel + thing.EightBitter.unitsize / 64, thing.maxvel
+            );
+        }
+        // If to the right of the endpoint:
+        else if (thing.EightBitter.MapScreener.left + thing.right > thing.end) {
+            thing.xvel = Math.max(
+                thing.xvel - thing.EightBitter.unitsize / 64, -thing.maxvel
+            );
+        }
+
+        // Deal with velocities and whether the player is resting on this
+        thing.EightBitter.movePlatform(thing);
+    }
+
+    /**
+     * Ensures thing.begin <= thing.end (so there won't be glitches pertaining
+     * to them in functions like moveFloating and moveSliding
+     *
+     * @param {Thing} thing
+     */
+    function setMovementEndpoints(thing) {
+        if (thing.begin > thing.end) {
+            var temp = thing.begin;
+            thing.begin = thing.end;
+            thing.end = temp;
+        }
+
+        thing.begin *= thing.EightBitter.unitsize;
+        thing.end *= thing.EightBitter.unitsize;
+    }
+
+    /**
+     * General movement Function for Platforms. Moves a Platform by its
+     * velocities, and checks for whether a Thing is resting on it (if so,
+     * the Thing is accordingly).
+     *
+     * @param {Thing} thing
+     */
+    function movePlatform(thing) {
+        thing.EightBitter.shiftHoriz(thing, thing.xvel);
+        thing.EightBitter.shiftVert(thing, thing.yvel);
+
+        // If the player is resting on this and this is alive, move the player
+        if (thing === thing.EightBitter.player.resting && thing.EightBitter.player.alive) {
+            thing.EightBitter.setBottom(thing.EightBitter.player, thing.top);
+            thing.EightBitter.shiftHoriz(thing.EightBitter.player, thing.xvel);
+
+            // If the player is too far to the right or left, stop that overlap
+            if (thing.EightBitter.player.right > thing.EightBitter.MapScreener.innerWidth) {
+                thing.EightBitter.setRight(
+                    thing.EightBitter.player,
+                    thing.EightBitter.MapScreener.innerWidth
+                );
+            } else if (thing.EightBitter.player.left < 0) {
+                thing.EightBitter.setLeft(thing.EightBitter.player, 0);
+            }
+        }
+    }
+
+    /**
+     * Movement Function for platforms that are in a PlatformGenerator. They
+     * have the typical movePlatform applied to them, but if they reach the
+     * bottom or top of the screen, they are shifted to the opposite side.
+     *
+     * @param {Platform} thing
+     */
+    function movePlatformSpawn(thing) {
+        if (thing.bottom < 0) {
+            thing.EightBitter.setTop(
+                thing, thing.EightBitter.MapScreener.bottomPlatformMax
+            );
+        } else if (
+            thing.top > thing.EightBitter.MapScreener.bottomPlatformMax
+        ) {
+            thing.EightBitter.setBottom(thing, 0);
+        } else {
+            thing.EightBitter.movePlatform(thing);
+            return;
+        }
+
+        if (
+            thing.EightBitter.player
+            && thing.EightBitter.player.resting === thing
+        ) {
+            thing.EightBitter.player.resting = undefined;
+        }
+    }
+
+    /**
+     * Movement Function for Platforms that fall whenever rested upon by a
+     * player. Being rested upon means the Platform falls; when it reaches a
+     * terminal velocity, it switches to moveFreeFalling forever.
+     *
+     * @param {Platform} thing
+     */
+    function moveFalling(thing) {
+        // If the player isn't resting on this thing (any more?), ignore it
+        if (thing.EightBitter.player.resting !== thing) {
+            // Since the player might have been on this thing but isn't anymore,
+            // set the yvel to 0 just in case
+            thing.yvel = 0;
+            return;
+        }
+
+        // Since the player is on this thing, start falling more
+        thing.EightBitter.shiftVert(
+            thing, thing.yvel += thing.EightBitter.unitsize / 8
+        );
+        thing.EightBitter.setBottom(thing.EightBitter.player, thing.top);
+
+        // After a velocity threshold, start always falling
+        if (
+            thing.yvel >= (
+                thing.fallThresholdStart || thing.EightBitter.unitsize * 2.8
+            )
+        ) {
+            thing.freefall = true;
+            thing.movement = thing.EightBitter.moveFreeFalling;
+        }
+    }
+
+    /**
+     * Movement Function for Platforms that have reached terminal velocity in
+     * moveFalling and are now destined to die. The Platform will continue to
+     * accelerate towards certain death until another velocity threshold,
+     * and then switches to movePlatform to remain at that rate.
+     *
+     * @param {Platform} thing
+     */
+    function moveFreeFalling(thing) {
+        // Accelerate downwards, increasing the thing's y-velocity
+        thing.yvel += thing.acceleration || thing.EightBitter.unitsize / 16;
+        thing.EightBitter.shiftVert(thing, thing.yvel);
+
+        // After a velocity threshold, stop accelerating
+        if (
+            thing.yvel >= (
+                thing.fallThresholdEnd || thing.EightBitter.unitsize * 2
+            )
+        ) {
+            thing.movement = movePlatform;
+        }
+    }
+
+    /**
+     * Movement Function for Platforms that are a part of a scale.  Nothing
+     * happens if a Platform isn't being rested and doesn't have a y-velocity.
+     * Being rested upon means the y-velocity increases, and not being rested
+     * means the y-velocity decreases: either moves the corresponding Platform
+     * "partner" in the other vertical direction. When the Platform is too far
+     * down (visually has no string left), they both fall.
+     *
+     * @param {Platform} thing
+     * @todo Implement this! See #146.
+     */
+    function movePlatformScale(thing) {
+        // If the Player is resting on this, fall hard
+        if (thing.EightBitter.player.resting === thing) {
+            thing.yvel += thing.EightBitter.unitsize / 16;
+        }
+        // If this still has velocity from a player, stop or fall less
+        else if (thing.yvel > 0) {
+            if (!thing.partners) {
+                thing.yvel = 0;
+            } else {
+                thing.yvel = Math.max(
+                    thing.yvel - thing.EightBitter.unitsize / 16, 0
+                );
+            }
+        }
+        // Not being rested upon or having a yvel means nothing happens
+        else {
+            return;
+        }
+
+        thing.tension += thing.yvel;
+        thing.EightBitter.shiftVert(thing, thing.yvel);
+
+        // The rest of the logic is for the platform's partner(s)
+        if (!thing.partners) {
+            return;
+        }
+
+        thing.partners.partnerPlatform.tension -= thing.yvel;
+
+        // If the partner has fallen off, everybody falls!
+        if (thing.partners.partnerPlatform.tension <= 0) {
+            thing.EightBitter.scoreOn(1000, thing);
+            thing.partners.partnerPlatform.yvel = thing.EightBitter.unitsize / 2;
+            thing.collide = thing.partners.partnerPlatform.collide = (
+                thing.EightBitter.collideCharacterSolid
+            );
+            thing.movement = thing.partners.partnerPlatform.movement = (
+                thing.EightBitter.moveFreeFalling
+            );
+        }
+
+        // The partner has yvel equal and opposite to this platform's
+        thing.EightBitter.shiftVert(
+            thing.partners.partnerPlatform,
+            -thing.yvel
+        );
+
+        // This platform's string grows with its yvel
+        thing.EightBitter.setHeight(
+            thing.partners.ownString,
+            thing.partners.ownString.height + (
+                thing.yvel / thing.EightBitter.unitsize
+            )
+        );
+
+        // The partner's string shrinks while this platform's string grows
+        thing.EightBitter.setHeight(
+            thing.partners.partnerString,
+            Math.max(
+                thing.partners.partnerString.height - (
+                    thing.yvel / thing.EightBitter.unitsize
+                ),
+                0
+            )
+        );
+    }
+
+    /**
+     * Movement Function for Vines. They are constantly growing upward, until
+     * some trigger (generally from animateEmergeVine) sets movement to
+     * undefined. If there is an attached Thing, it is moved up at the same rate
+     * as the Vine.
+     *
+     * @param {Vine} thing
+     */
+    function moveVine(thing) {
+        thing.EightBitter.increaseHeight(thing, thing.speed);
+        thing.EightBitter.updateSize(thing);
+
+        if (thing.attachedSolid) {
+            thing.EightBitter.setBottom(thing, thing.attachedSolid.top);
+        }
+
+        if (thing.attachedCharacter) {
+            thing.EightBitter.shiftVert(thing.attachedCharacter, -thing.speed);
+        }
+    }
+
+    /**
+     * Movement Function for Springboards that are "pushing up" during or after
+     * being hit by a player. The Springboard changes its height based on its
+     * tension. If the player is still on it, then the player is given extra
+     * vertical velocity and taken off.
+     *
+     * @param {Vine} thing
+     */
+    function moveSpringboardUp(thing) {
+        var player = thing.EightBitter.player;
+
+        thing.EightBitter.reduceHeight(thing, -thing.tension, true);
+        thing.tension *= 2;
+
+        // If the spring height is past the normal, it's done moving
+        if (thing.height > thing.heightNormal) {
+            thing.EightBitter.reduceHeight(
+                thing,
+                (thing.height - thing.heightNormal) * thing.EightBitter.unitsize
+            );
+            if (thing === player.spring) {
+                player.yvel = Math.max(
+                    thing.EightBitter.unitsize * -2,
+                    thing.tensionSave * -.98
+                );
+                player.resting = player.spring = undefined;
+                player.movement = FullScreenMario.prototype.movePlayer;
+            }
+            thing.tension = 0;
+            thing.movement = undefined;
+        } else {
+            thing.EightBitter.setBottom(player, thing.top);
+        }
+
+        if (thing === player.spring) {
+            if (!thing.EightBitter.isThingTouchingThing(player, thing)) {
+                player.spring = undefined;
+                player.movement = FullScreenMario.prototype.movePlayer;
+            }
+        }
+    }
+
+    /**
+     * Movement Function for Shells. This actually does nothing for moving
+     * Shells (since they only interact unusually on collision). For Shells with
+     * no x-velocity, a counting variable is increased. Once it reaches 350, the
+     * shell is "peeking" visually; when it reaches 490, the Shell spawns back
+     * into its original spawner (typically Koopa or Beetle).
+     *
+     * @param {Shell} thing
+     */
+    function moveShell(thing) {
+        if (thing.xvel !== 0) {
+            return;
+        }
+        thing.counting += 1;
+
+        if (thing.counting === 350) {
+            thing.peeking = 1;
+            thing.height += thing.EightBitter.unitsize / 8;
+            thing.EightBitter.addClass(thing, "peeking");
+            thing.EightBitter.updateSize(thing);
+        } else if (thing.counting === 455) {
+            thing.peeking = 2;
+        } else if (thing.counting === 490) {
+            thing.spawnSettings = {
+                "smart": thing.smart
+            };
+            thing.EightBitter.killSpawn(thing);
+        }
+    }
+
+    /**
+     * Movement Function for Piranhas. These constantly change their height
+     * except when they reach 0 or full height (alternating direction), at which
+     * point they switch to movePiranhaLatent to wait to move in the opposite
+     * direction.
+     *
+     * @param {Piranha} thing
+     */
+    function movePiranha(thing) {
+        var bottom = thing.bottom,
+            height = thing.height + thing.direction,
+            atEnd = false;
+
+        if (thing.resting && !thing.EightBitter.isThingAlive(thing.resting)) {
+            bottom = thing.top + (
+                thing.constructor.prototype.height * thing.EightBitter.unitsize
+            );
+            height = Infinity;
+            thing.resting = undefined;
+        }
+
+        if (height <= 0) {
+            height = thing.height = 0;
+            atEnd = true;
+        } else if (height >= thing.constructor.prototype.height) {
+            height = thing.height = thing.constructor.prototype.height;
+            atEnd = true;
+        }
+
+        thing.EightBitter.setHeight(thing, height, true, true);
+        thing.EightBitter.setBottom(thing, bottom);
+
+        if (atEnd) {
+            thing.counter = 0;
+            thing.movement = movePiranhaLatent;
+        }
+    }
+
+    /**
+     * Movement Function for Piranhas that are not changing size. They wait
+     * until a counter reaches a point (and then, if their height is 0, for the
+     * player to go away) to switch back to movePiranha.
+     *
+     * @param {Piranha} thing
+     */
+    function movePiranhaLatent(thing) {
+        var playerx = thing.EightBitter.getMidX(thing.EightBitter.player);
+
+        if (
+            thing.counter >= thing.countermax
+            && (
+                thing.height > 0
+                || playerx < thing.left - thing.EightBitter.unitsize * 8
+                || playerx > thing.right + thing.EightBitter.unitsize * 8
+            )
+        ) {
+            thing.movement = undefined;
+            thing.direction *= -1;
+
+            thing.EightBitter.TimeHandler.addEvent(function () {
+                thing.movement = thing.EightBitter.movePiranha;
+            }, 7);
+        } else {
+            thing.counter += 1;
+        }
+    }
+
+    /**
+     * Movement Function for the Bubbles that come out of a player's mouth
+     * underwater. They die when they reach a top threshold of unitsize * 16.
+     *
+     * @param {Bubble} thing
+     */
+    function moveBubble(thing) {
+        if (
+            thing.top < (
+                thing.EightBitter.MapScreener.top
+                + thing.EightBitter.unitsize * 16
+            )
+        ) {
+            thing.EightBitter.killNormal(thing);
+        }
+    }
+
+    /**
+     * Movement Function for typical CheepCheeps, which are underwater. They
+     * move according to their native velocities except that they cannot travel
+     * above the unitsize * 16 top threshold.
+     *
+     * @param {CheepCheep} thing
+     */
+    function moveCheepCheep(thing) {
+        if (thing.top < thing.EightBitter.unitsize * 16) {
+            thing.EightBitter.setTop(thing, thing.EightBitter.unitsize * 16);
+            thing.yvel *= -1;
+            return;
+        }
+    }
+
+    /**
+     * Movement Function for flying CheepCheeps, like in bridge areas. They
+     * lose a movement Function (and therefore just fall) at a unitsize * 28 top
+     * threshold.
+     *
+     * @param {CheepCheep} thing
+     */
+    function moveCheepCheepFlying(thing) {
+        if (thing.top < thing.EightBitter.unitsize * 28) {
+            thing.movement = undefined;
+            thing.nofall = false;
+        }
+    }
+
+    /**
+     * Movement Function for Bloopers. These switch between "squeezing" (moving
+     * down) and moving up ("unsqueezing"). They always try to unsqueeze if the
+     * player is above them.
+     *
+     * @param {Blooper} thing
+     */
+    function moveBlooper(thing) {
+        // If the player is dead, just drift aimlessly
+        if (!thing.EightBitter.isThingAlive(thing.EightBitter.player)) {
+            thing.xvel = thing.EightBitter.unitsize / -4;
+            thing.yvel = 0;
+            thing.movement = undefined;
+            return;
+        }
+
+        switch (thing.counter) {
+            case 56:
+                thing.squeeze = true;
+                thing.counter += 1;
+                break;
+            case 63:
+                thing.EightBitter.moveBlooperSqueezing(thing);
+                break;
+            default:
+                thing.counter += 1;
+                if (thing.top < thing.EightBitter.unitsize * 18) {
+                    thing.EightBitter.moveBlooperSqueezing(thing);
+                }
+                break;
+        }
+
+        if (thing.squeeze) {
+            thing.yvel = Math.max(thing.yvel + .021, .7); // going down
+        } else {
+            thing.yvel = Math.min(thing.yvel - .035, -.7); // going up
+        }
+
+        if (thing.top > thing.EightBitter.unitsize * 16) {
+            thing.EightBitter.shiftVert(thing, thing.yvel, true);
+        }
+
+        if (!thing.squeeze) {
+            if (
+                thing.EightBitter.player.left
+                > thing.right + thing.EightBitter.unitsize * 8
+            ) {
+                // Go to the right
+                thing.xvel = Math.min(
+                    thing.speed, thing.xvel + thing.EightBitter.unitsize / 32
+                );
+            }
+            else if (
+                thing.EightBitter.player.right
+                < thing.left - thing.EightBitter.unitsize * 8
+            ) {
+                // Go to the left
+                thing.xvel = Math.max(
+                    -thing.speed,
+                    thing.xvel - thing.EightBitter.unitsize / 32
+                );
+            }
+        }
+    }
+
+    /**
+     * Additional movement Function for Bloopers that are "squeezing". Squeezing
+     * Bloopers travel downard at a gradual pace until they reach either the
+     * player's bottom or a threshold of unitsize * 90.
+     *
+     * @param {Blooper} thing
+     */
+    function moveBlooperSqueezing(thing) {
+        if (thing.squeeze !== 2) {
+            thing.squeeze = 2;
+            thing.EightBitter.addClass(thing, "squeeze");
+            thing.EightBitter.setHeight(thing, 10, true, true);
+        }
+
+        if (thing.squeeze < 7) {
+            thing.xvel /= 1.4;
+        } else if (thing.squeeze === 7) {
+            thing.xvel = 0;
+        }
+
+        thing.squeeze += 1;
+
+        if (
+            thing.top > thing.EightBitter.player.bottom
+            || thing.bottom > thing.EightBitter.unitsize * 91
+        ) {
+            thing.EightBitter.animateBlooperUnsqueezing(thing);
+        }
+    }
+
+    /**
+     * Movement Function for Podoboos that is only used when they are falling.
+     * Podoboo animations trigger this when they reach a certain height, and
+     * use this to determine when they should stop accelerating downward, which
+     * is their starting location.
+     *
+     * @param {Podoboo} thing
+     */
+    function movePodobooFalling(thing) {
+        if (thing.top >= thing.starty) {
+            thing.yvel = 0;
+            thing.movement = undefined;
+            thing.EightBitter.unflipVert(thing);
+            thing.EightBitter.setTop(thing, thing.starty);
+            return;
+        }
+
+        if (thing.yvel >= thing.speed) {
+            thing.yvel = thing.speed;
+            return;
+        }
+
+        if (!thing.flipVert && thing.yvel > 0) {
+            thing.EightBitter.flipVert(thing);
+        }
+
+        thing.yvel += thing.acceleration;
+    }
+
+    /**
+     * Movement Function for Lakitus that have finished their moveLakituInitial
+     * run. This is similar to movePacing in that it makes the Lakitu pace to
+     * left and right of the player, and moves with the player rather than the
+     * scrolling window.
+     *
+     * @param {Lakitu} thing
+     */
+    function moveLakitu(thing) {
+        var player = thing.EightBitter.player;
+        // If the player is moving quickly to the right, move in front and stay there
+        if (
+            player.xvel > thing.EightBitter.unitsize / 8
+            && player.left > thing.EightBitter.MapScreener.width / 2
+        ) {
+            if (thing.left < player.right + thing.EightBitter.unitsize * 16) {
+                // slide to xloc
+                thing.EightBitter.slideToX(
+                    thing,
+                    player.right + player.xvel + thing.EightBitter.unitsize * 32,
+                    player.maxspeed * 1.4
+                );
+                thing.counter = 0;
+            }
+        } else {
+            thing.counter += .007;
+            thing.EightBitter.slideToX(
+                thing,
+                player.left + player.xvel + Math.sin(Math.PI * thing.counter) * 117,
+                player.maxspeed * .7
+            );
+        }
+    }
+
+    /**
+     * Initial entry movement Function for Lakitus. They enter by sliding across
+     * the top of the screen until they reach the player, and then switch to
+     * their standard moveLakitu movement.
+     *
+     * @param {Lakitu} thing
+     */
+    function moveLakituInitial(thing) {
+        if (thing.right < thing.EightBitter.player.left) {
+            thing.counter = 0;
+            thing.movement = thing.EightBitter.moveLakitu;
+            thing.movement(thing);
+            return;
+        }
+
+        thing.EightBitter.shiftHoriz(thing, -thing.EightBitter.unitsize);
+    }
+
+    /**
+     * Alternate movement Function for Lakitus. This is used when the player
+     * reaches the ending flagpole in a level and the Lakitu just flies to the
+     * left.
+     *
+     * @param {Lakitu} thing
+     */
+    function moveLakituFleeing(thing) {
+        thing.EightBitter.shiftHoriz(thing, -thing.EightBitter.unitsize);
+    }
+
+    /**
+     * Movement Function for Coins that have been animated. They move based on
+     * their yvel, and if they have a parent, die when they go below the parent.
+     *
+     * @param {Coin} thing
+     * @param {Solid} [parent]
+     */
+    function moveCoinEmerge(thing, parent) {
+        thing.EightBitter.shiftVert(thing, thing.yvel);
+        if (parent && thing.bottom >= thing.blockparent.bottom) {
+            thing.EightBitter.killNormal(thing);
+        }
+    }
+
+    /**
+     * Advanced Rule-based AI Autopilot Routine
+     * Features: Continuous Floor Detection (fixes hopping), Utility Item Weights,
+     * Predictive Threat Assessment (including rear threats), Humanization/Momentum,
+     * and Pipe/Warp Zone Navigation.
+     */
+    FullScreenMario.prototype.AI_Autopilot_Routine = function (thing) {
+        var u = thing.EightBitter.unitsize;
+        var solids = thing.EightBitter.GroupHolder.getSolidGroup();
+        var chars = thing.EightBitter.GroupHolder.getCharacterGroup();
+
+        // --- 1. Initialization & State ---
+        if (typeof thing.AI_State === "undefined") {
+            thing.AI_State = "grounded";
+            thing.AI_TargetX = null;
+            thing.AI_JumpTimer = 0;
+            thing.AI_ReactionTimer = 0;
+            thing.AI_Skill = Math.random(); // 0.0 to 1.0 (1.0 = speedrunner)
+            thing.AI_Noise = {
+                bravery: Math.random(),
+                recklessness: Math.random()
+            };
+        }
+
+        // Update state
+        if (thing.resting || thing.EightBitter.MapScreener.underwater) {
+            thing.AI_State = "grounded";
+            if (thing.AI_TargetX && thing.left >= thing.AI_TargetX - u*2) {
+                thing.AI_TargetX = null; // Reached target
+            }
+            thing.AI_JumpTimer = 0;
+        } else {
+            thing.AI_State = "airborne";
+        }
+
+        // Reset inputs
+        thing.keys.rightDown = false;
+        thing.keys.leftDown = false;
+        thing.keys.sprint = false;
+        thing.keys.run = 0;
+        thing.keys.down = 0;
+        var jumpNeeded = false;
+        var releaseJump = false;
+        var enterPipe = false;
+
+        // --- Humanization (Reaction Delay) ---
+        if (thing.AI_ReactionTimer > 0) {
+            thing.AI_ReactionTimer--;
+            // Maintain previous horizontal momentum but allow jump continuation
+            if (thing.xvel > 0) { thing.keys.rightDown = true; thing.keys.run = 1; }
+            if (thing.xvel < 0) { thing.keys.leftDown = true; thing.keys.run = 1; }
+            if (thing.AI_State === "airborne" && thing.keys.jump > 0) {
+                thing.keys.up = true;
+            }
+            return;
+        }
+
+        var scanDist = u * 24; // Look ahead 24 blocks
+
+        // --- 2. Advanced Lookahead & Continuous Floor Detection ---
+        var floorCurrent = null;
+        var floorEnd = thing.right;
+        var wallAhead = Infinity;
+        var wallObj = null;
+        var transportPipe = null;
+
+        // Initial scan for current floor and immediate walls/pipes
+        for (var i = 0; i < solids.length; i++) {
+            var s = solids[i];
+
+            // Check walls
+            if (s.right > thing.right) {
+                if (s.bottom > thing.top && s.top < thing.bottom && s.left > thing.right) {
+                    var dist = s.left - thing.right;
+                    if (dist < wallAhead && dist < scanDist) {
+                        wallAhead = dist;
+                        wallObj = s;
+                        if (s.transport || (s.title && s.title.indexOf("Pipe") !== -1)) {
+                            transportPipe = s;
+                        }
+                    }
+                }
+            }
+
+            // Check current floor
+            if (s.top >= thing.bottom && s.left <= thing.right && s.right >= thing.left) {
+                if (!floorCurrent || s.top < floorCurrent.top) {
+                    floorCurrent = s;
+                    floorEnd = Math.max(floorEnd, s.right);
+                }
+            }
+        }
+
+        // Aggregate Continuous Floor (Fixes "Hop" problem)
+        if (floorCurrent) {
+            var merging = true;
+            while (merging) {
+                merging = false;
+                for (var i = 0; i < solids.length; i++) {
+                    var s = solids[i];
+                    // If block is at same height, and touches/overlaps current floorEnd
+                    if (s.top === floorCurrent.top && s.left <= floorEnd + u*0.5 && s.right > floorEnd) {
+                        floorEnd = s.right;
+                        merging = true;
+                    }
+                }
+            }
+        }
+
+        var gapAhead = floorCurrent ? (floorEnd - thing.right) : 0;
+        var floorNext = null;
+        var gapEnd = Infinity;
+
+        // Find next platform across the gap
+        if (gapAhead < scanDist) {
+            for (var i = 0; i < solids.length; i++) {
+                var s = solids[i];
+                if (s.left >= floorEnd && s.top >= thing.bottom) {
+                    if (!floorNext || s.left < floorNext.left) {
+                        floorNext = s;
+                    }
+                }
+            }
+            if (floorNext) {
+                gapEnd = floorNext.left - thing.right;
+            }
+        }
+
+        // --- 3. Utility-Based Decision Making (Items) & Predictive Threats ---
+        var bestItem = null;
+        var bestItemScore = 0;
+
+        var nearestThreat = null;
+        var nearestThreatDist = Infinity;
+        var rearThreat = null;
+        var rearThreatDist = Infinity;
+
+        for (var i = 0; i < chars.length; i++) {
+            var c = chars[i];
+            if (c === thing || c.nocollidechar || c.nocollide || c.dead) continue;
+
+            var distRight = c.left - thing.right;
+            var distLeft = thing.left - c.right;
+
+            // Utility Scoring for Items
+            if (c.title === "StarCoin" || c.title === "Coin" || c.title === "Mushroom" || c.title === "FireFlower" || c.title === "Star" || c.title === "1Up") {
+                if (distRight > 0 && distRight < scanDist) {
+                    var score = 0;
+                    if (c.title === "Mushroom") score = (thing.power === 1) ? 200 : 20;
+                    else if (c.title === "FireFlower") score = (thing.power < 3) ? 150 : 20;
+                    else if (c.title === "Star") score = 300;
+                    else if (c.title === "StarCoin") score = 250;
+                    else if (c.title === "Coin") score = 50;
+                    else if (c.title === "1Up") score = 250;
+
+                    score -= (distRight * 0.5); // Distance penalty
+                    score += (Math.random() * 30 - 15); // Noise
+
+                    if (thing.AI_Skill > 0.8 && score < 100) score = 0; // Speedrunner ignores low value
+
+                    if (score > bestItemScore) {
+                        bestItemScore = score;
+                        bestItem = c;
+                    }
+                }
+            } else {
+                // Predictive Threat Assessment
+                // We must handle specific hazards like Piranhas, Podoboos, and Firebars explicitly
+
+                // Firebars / CastleFireballs move in a circle or exist as hazards
+                if (c.title === "CastleFireball") {
+                    // Check absolute distance to fireballs since they rotate
+                    var fireDistX = Math.abs(c.left - thing.right);
+                    var fireDistY = Math.abs(c.top - thing.bottom);
+                    if (fireDistX < u * 4 && fireDistY < u * 8) { // If it's swinging close
+                        if (fireDistX < nearestThreatDist) {
+                            nearestThreat = c;
+                            nearestThreatDist = fireDistX;
+                        }
+                    }
+                }
+                // Piranhas are stationary but move up and down in pipes
+                else if (c.title === "Piranha") {
+                    if (distRight > 0 && distRight < u * 6) { // Only a threat if we are close
+                        // If it's sticking out of the pipe
+                        if (c.top < thing.bottom + u*2) {
+                            if (distRight < nearestThreatDist) {
+                                nearestThreat = c;
+                                nearestThreatDist = distRight;
+                            }
+                        }
+                    }
+                }
+                // Podoboos (Lava bubbles)
+                else if (c.title === "Podoboo") {
+                    if (distRight > -u*2 && distRight < u * 6) { // Can be a threat if right under us
+                        if (c.top < thing.bottom + u*4) {
+                            var pDist = Math.abs(distRight);
+                            if (pDist < nearestThreatDist) {
+                                nearestThreat = c;
+                                nearestThreatDist = pDist;
+                            }
+                        }
+                    }
+                }
+                // Standard enemies (Goombas, Koopas, BulletBills)
+                else if (distRight > 0 && distRight < scanDist) {
+                    // Extrapolate enemy X based on Mario's speed
+                    var estimatedFrames = distRight / Math.max(Math.abs(thing.xvel), 1);
+                    var predictedEnemyX = c.left + ((c.xvel || 0) * estimatedFrames);
+                    var predictedDist = predictedEnemyX - thing.right;
+
+                    if (predictedDist > -u*2 && predictedDist < nearestThreatDist) {
+                        nearestThreat = c;
+                        nearestThreatDist = Math.max(0, predictedDist);
+                    }
+                }
+                // Rear threats (e.g., Koopa Shells bouncing back)
+                else if (distLeft > 0 && distLeft < u * 10) {
+                    if (c.xvel > thing.xvel) { // Approaching from behind faster than we are running
+                        var estimatedFrames = distLeft / Math.max(Math.abs(c.xvel - thing.xvel), 1);
+                        var predictedEnemyX = c.right + ((c.xvel || 0) * estimatedFrames);
+                        var predictedDist = thing.left - predictedEnemyX;
+
+                        if (predictedDist > 0 && predictedDist < rearThreatDist) {
+                            rearThreat = c;
+                            rearThreatDist = predictedDist;
+                        }
+                    }
+                }
+            }
+        }
+
         // Trigger Reaction Delay for new sudden close threats
         if (!thing.AI_LastThreat && (nearestThreatDist < u*6 || rearThreatDist < u*6)) {
-            // Keep the delay extremely small (0-2 frames) so it's not sluggish, just imperfect
             thing.AI_ReactionTimer = Math.floor(Math.random() * 2) + Math.floor((1.0 - thing.AI_Skill) * 2);
             thing.AI_LastThreat = true;
-            // Removed the return statement here so it immediately processes the threat
-            // after setting the small delay for the next frame
         } else if (nearestThreatDist >= u*6 && rearThreatDist >= u*6) {
             thing.AI_LastThreat = false;
         }
@@ -23,8 +4935,7 @@
             // Priority 2: Survival (Forward Threat)
             else if (nearestThreat && nearestThreatDist < u * (8 + thing.AI_Noise.bravery * 4)) {
                 if (nearestThreat.yvel >= -0.5) { // Enemy is grounded or falling
-                    // Jump earlier! If within 6 units, definitely jump.
-                    if (nearestThreatDist < u * 6) {
+                    if (nearestThreatDist < u * 6) { // Ensure jump happens before hitting the enemy
                         jumpNeeded = true;
                         thing.AI_TargetX = nearestThreat.right + u * 4; // Aim past or stomp
                     }
@@ -41,8 +4952,8 @@
             else if (wallObj && wallAhead < u * 2 && Math.abs(thing.xvel) < 0.2) {
                 // We are stuck against a wall. Is it a pipe we need to enter?
                 // In FullScreenMario, transport pipes have .transport set or we are at a warp zone (title includes "Pipe")
-                if (transportPipe || (wallObj.title && wallObj.title.indexOf("Pipe") !== -1)) {
-                    var targetPipe = transportPipe || wallObj;
+                if (transportPipe) {
+                    var targetPipe = transportPipe;
                     // Try to enter pipe by jumping on it and pressing down
                     if (thing.bottom > targetPipe.top + 1) { // We are below the top
                         jumpNeeded = true; // Jump onto the pipe
@@ -63,7 +4974,8 @@
                     jumpNeeded = true;
                     thing.keys.rightDown = true;
                     thing.keys.run = 1;
-                }            }
+                }
+            }
             // Priority 4: High Utility Item
             else if (bestItem && bestItemScore > 60) {
                 if (bestItem.bottom < thing.top && (bestItem.left - thing.right) < u * 4) {

@@ -3,8 +3,8 @@ import re
 with open("FullScreenMario.js", "r") as f:
     content = f.read()
 
-start_pattern = r'        // --- Humanization \(Reaction Delay\) ---'
-end_pattern = r'        var scanDist = u \* 24; // Look ahead 24 blocks'
+start_pattern = r'        // Trigger Reaction Delay for new sudden close threats\n        if \(\!thing\.AI_LastThreat && \(nearestThreatDist < u\*6 \|\| rearThreatDist < u\*6\)\) \{\n            thing\.AI_ReactionTimer = Math\.floor\(Math\.random\(\) \* 5\) \+ Math\.floor\(\(1\.0 - thing\.AI_Skill\) \* 8\);\n            thing\.AI_LastThreat = true;\n            return;\n        \}'
+end_pattern = r'        // --- 4\. Logic Engine ---'
 
 match_start = re.search(start_pattern, content)
 if match_start:
@@ -14,17 +14,15 @@ if match_start:
     if match_end:
         end_idx = start_idx + match_end.start()
 
-        replacement = """        // --- Humanization (Reaction Delay) ---
-        // Reduced to almost nothing so it doesn't feel sluggish or weird
-        if (thing.AI_ReactionTimer > 0) {
-            thing.AI_ReactionTimer--;
-            // Maintain previous horizontal momentum but allow jump continuation
-            if (thing.xvel > 0) { thing.keys.rightDown = true; thing.keys.run = 1; }
-            if (thing.xvel < 0) { thing.keys.leftDown = true; thing.keys.run = 1; }
-            if (thing.AI_State === "airborne" && thing.keys.jump > 0) {
-                thing.keys.up = true;
-            }
-            return;
+        replacement = """        // Trigger Reaction Delay for new sudden close threats
+        if (!thing.AI_LastThreat && (nearestThreatDist < u*6 || rearThreatDist < u*6)) {
+            // Keep the delay extremely small (0-2 frames) so it's not sluggish, just imperfect
+            thing.AI_ReactionTimer = Math.floor(Math.random() * 2) + Math.floor((1.0 - thing.AI_Skill) * 2);
+            thing.AI_LastThreat = true;
+            // Removed the return statement here so it immediately processes the threat
+            // after setting the small delay for the next frame
+        } else if (nearestThreatDist >= u*6 && rearThreatDist >= u*6) {
+            thing.AI_LastThreat = false;
         }
 
 """
@@ -33,7 +31,7 @@ if match_start:
 
         with open("FullScreenMario.js", "w") as f_out:
             f_out.write(new_content)
-        print("Successfully updated reaction delay")
+        print("Successfully updated reaction delay trigger")
     else:
         print("End pattern not found")
 else:
