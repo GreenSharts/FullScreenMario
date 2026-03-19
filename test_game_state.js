@@ -6,11 +6,11 @@ const puppeteer = require('puppeteer');
     await page.goto('http://localhost:8000/index.html');
     
     // Wait for the game to initialize
-    await page.waitForTimeout(2000);
+    await new Promise(r => setTimeout(r, 2000));//(2000);
     
     // Press right arrow to trigger some rendering/loading
     await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(500);
+    await new Promise(r => setTimeout(r, 2000));//(500);
     
     // Query the internal State
     const starCoins = await page.evaluate(() => {
